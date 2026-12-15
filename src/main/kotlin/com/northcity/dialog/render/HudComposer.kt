@@ -116,7 +116,7 @@ object HudComposer {
                 val rawLabel = "${actualIdx + 1}. ${visibleOptions[slot]}"
                 val parsedLabel = FontMetrics.truncateStyled(
                     FontMetrics.parseStyled(rawLabel, defaultCol),
-                    maxWidthPx = 108
+                    maxWidthPx = 184
                 )
                 val optComp = FontMetrics.toComponent(parsedLabel, OPT_FONTS[slot])
                 builder.append(drawAt(boxX + 18, FontMetrics.styledWidth(parsedLabel), optComp))
