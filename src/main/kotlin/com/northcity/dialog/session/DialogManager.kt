@@ -1,7 +1,11 @@
 package com.northcity.dialog.session
 
+import com.northcity.dialog.compat.PlatformHooks
+import com.northcity.dialog.config.DialogConfig
+import com.northcity.dialog.render.MoneyHudRenderer
 import com.northcity.dialog.theme.FreezeMode
 import io.papermc.paper.event.player.AsyncChatEvent
+import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.entity.Player
@@ -10,6 +14,7 @@ import org.bukkit.event.EventPriority
 import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerItemHeldEvent
+import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerMoveEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerSwapHandItemsEvent
@@ -25,6 +30,7 @@ object DialogManager : Listener {
     private val sessions = ConcurrentHashMap<UUID, DialogSession>()
     private val slownessApplied = ConcurrentHashMap.newKeySet<UUID>()
     private var tickTask: BukkitTask? = null
+    private var moneyTickCounter: Int = 0
 
     @Volatile
     private var registered = false
@@ -33,19 +39,69 @@ object DialogManager : Listener {
         if (registered) return
         registered = true
         Bukkit.getPluginManager().registerEvents(this, plugin)
+
+        // Seed initial balances for any already-online players (e.g., on /reload)
+        for (player in Bukkit.getOnlinePlayers()) {
+            MoneyEffectManager.seedPlayer(player)
+        }
+
         tickTask = Bukkit.getScheduler().runTaskTimer(plugin, Runnable {
+            // 1. Tick active dialogue sessions
             for (session in sessions.values.toList()) {
                 session.tick()
             }
+
+            // 2. Poll Vault/PAPI balances & advance smooth rising/fading money effects
+            val dirtyMoneyPlayers = MoneyEffectManager.tickAndPoll()
+            for (uuid in dirtyMoneyPlayers) {
+                val player = Bukkit.getPlayer(uuid) ?: continue
+                val activeSession = sessions[uuid]
+                if (activeSession != null) {
+                    activeSession.forceRefresh()
+                } else if (!isBedrockSkipped(player)) {
+                    player.sendActionBar(MoneyHudRenderer.composeFor(player))
+                }
+            }
+
+            // 3. Periodic 18-tick idle keep-alive so the Money HUD stays rock-solid with zero fade
+            moneyTickCounter++
+            if (moneyTickCounter >= 18) {
+                moneyTickCounter = 0
+                refreshIdleMoneyHuds(skipUuids = dirtyMoneyPlayers)
+            }
         }, 1L, 1L)
+    }
+
+    fun refreshIdleMoneyHuds(skipUuids: Set<UUID> = emptySet()) {
+        val cfg = DialogConfig.moneyHud
+        if (!cfg.enabled) return
+        for (player in Bukkit.getOnlinePlayers()) {
+            if (player.uniqueId in skipUuids) continue
+            if (sessions.containsKey(player.uniqueId)) continue
+            if (isBedrockSkipped(player)) continue
+            player.sendActionBar(MoneyHudRenderer.composeFor(player))
+        }
+    }
+
+    fun refreshPlayerNow(player: Player) {
+        val activeSession = sessions[player.uniqueId]
+        if (activeSession != null) {
+            activeSession.forceRefresh()
+        } else if (DialogConfig.moneyHud.enabled && !isBedrockSkipped(player)) {
+            player.sendActionBar(MoneyHudRenderer.composeFor(player))
+        }
     }
 
     fun shutdown() {
         tickTask?.cancel()
         tickTask = null
+        MoneyEffectManager.clearAll()
         for ((uuid, session) in sessions.toMap()) {
             session.clearHud()
             Bukkit.getPlayer(uuid)?.let { removeSlownessIfApplied(it) }
+        }
+        for (player in Bukkit.getOnlinePlayers()) {
+            player.sendActionBar(Component.empty())
         }
         sessions.clear()
         slownessApplied.clear()
@@ -79,6 +135,9 @@ object DialogManager : Listener {
 
     fun get(playerId: UUID): DialogSession? = sessions[playerId]
 
+    private fun isBedrockSkipped(player: Player): Boolean =
+        DialogConfig.baseTheme.bedrockFallback && PlatformHooks.isBedrockPlayer(player)
+
     private fun applyFreezeEffect(player: Player, mode: FreezeMode) {
         if (mode == FreezeMode.SLOWNESS) {
             slownessApplied.add(player.uniqueId)
@@ -92,6 +151,14 @@ object DialogManager : Listener {
         if (slownessApplied.remove(player.uniqueId)) {
             player.removePotionEffect(PotionEffectType.SLOWNESS)
         }
+    }
+
+    @EventHandler
+    fun onJoin(event: PlayerJoinEvent) {
+        val player = event.player
+        MoneyEffectManager.seedPlayer(player)
+        if (!DialogConfig.moneyHud.enabled || isBedrockSkipped(player)) return
+        player.sendActionBar(MoneyHudRenderer.composeFor(player))
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -158,6 +225,7 @@ object DialogManager : Listener {
     fun onQuit(event: PlayerQuitEvent) {
         val uuid = event.player.uniqueId
         sessions.remove(uuid)
+        MoneyEffectManager.removePlayer(uuid)
         removeSlownessIfApplied(event.player)
     }
 }

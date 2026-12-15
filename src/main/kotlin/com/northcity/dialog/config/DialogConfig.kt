@@ -7,9 +7,35 @@ import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.plugin.Plugin
 import java.io.File
 
+data class MoneyHudConfig(
+    val enabled: Boolean = true,
+    val offsetX: Int = 94,
+    val gapPx: Int = 3,
+    val compactFormat: Boolean = true,
+    val currencySymbol: String = "$",
+    val cashEnabled: Boolean = true,
+    val cashPlaceholder: String = "%vault_eco_balance%",
+    val cashUseVaultFallback: Boolean = true,
+    val bankEnabled: Boolean = true,
+    val bankPlaceholder: String = "%vault_eco_bank_balance%",
+    val bankUseVaultFallback: Boolean = false,
+    val effectsEnabled: Boolean = true,
+    val pollIntervalTicks: Int = 4,
+    val ticksPerFrame: Int = 2,
+    val gainColor: TextColor = TextColor.color(0x5BFF82),
+    val lossColor: TextColor = TextColor.color(0xFF5E5E),
+    val gainSound: String = "minecraft:entity.experience_orb.pickup",
+    val lossSound: String = "minecraft:ui.button.click",
+    val effectSoundVolume: Float = 0.45f
+)
+
 object DialogConfig {
     @Volatile
     var baseTheme: DialogTheme = DialogTheme.NORTH_CITY
+        private set
+
+    @Volatile
+    var moneyHud: MoneyHudConfig = MoneyHudConfig()
         private set
 
     @Volatile
@@ -49,6 +75,28 @@ object DialogConfig {
             soundVolume = yaml.getDouble("sounds.volume", 0.65).toFloat().coerceIn(0.0f, 2.0f)
         )
         baseTheme = base
+
+        moneyHud = MoneyHudConfig(
+            enabled = yaml.getBoolean("money-hud.enabled", true),
+            offsetX = yaml.getInt("money-hud.offset-x", 94),
+            gapPx = yaml.getInt("money-hud.gap-px", 3).coerceIn(0, 20),
+            compactFormat = yaml.getBoolean("money-hud.compact-format", true),
+            currencySymbol = yaml.getString("money-hud.currency-symbol") ?: "$",
+            cashEnabled = yaml.getBoolean("money-hud.cash.enabled", true),
+            cashPlaceholder = yaml.getString("money-hud.cash.placeholder") ?: "%vault_eco_balance%",
+            cashUseVaultFallback = yaml.getBoolean("money-hud.cash.use-vault-fallback", true),
+            bankEnabled = yaml.getBoolean("money-hud.bank.enabled", true),
+            bankPlaceholder = yaml.getString("money-hud.bank.placeholder") ?: "%vault_eco_bank_balance%",
+            bankUseVaultFallback = yaml.getBoolean("money-hud.bank.use-vault-fallback", false),
+            effectsEnabled = yaml.getBoolean("money-hud.effects.enabled", true),
+            pollIntervalTicks = yaml.getInt("money-hud.effects.poll-interval-ticks", 4).coerceIn(1, 40),
+            ticksPerFrame = yaml.getInt("money-hud.effects.ticks-per-frame", 2).coerceIn(1, 6),
+            gainColor = parseHex(yaml.getString("money-hud.effects.gain-color"), 0x5BFF82),
+            lossColor = parseHex(yaml.getString("money-hud.effects.loss-color"), 0xFF5E5E),
+            gainSound = yaml.getString("money-hud.effects.gain-sound") ?: "minecraft:entity.experience_orb.pickup",
+            lossSound = yaml.getString("money-hud.effects.loss-sound") ?: "minecraft:ui.button.click",
+            effectSoundVolume = yaml.getDouble("money-hud.effects.sound-volume", 0.45).toFloat().coerceIn(0.0f, 2.0f)
+        )
 
         val overrides = mutableMapOf<String, DialogTheme>()
         val section = yaml.getConfigurationSection("npc-overrides")
@@ -108,6 +156,33 @@ object DialogConfig {
           show-fog: true
           show-portrait: true
           show-controls-hint: true
+
+        # Schedule 1 style Cash & Bank boxes + Rising/Fading Delta FX (+$300 / -$50)
+        money-hud:
+          enabled: true
+          offset-x: 94
+          gap-px: 3
+          compact-format: true
+          currency-symbol: "$"
+          cash:
+            enabled: true
+            placeholder: "%vault_eco_balance%"
+            use-vault-fallback: true
+          bank:
+            enabled: true
+            placeholder: "%vault_eco_bank_balance%"
+            use-vault-fallback: false
+          effects:
+            enabled: true
+            # How often (in ticks) to check Vault/PlaceholderAPI for balance changes (4 ticks = 0.2s)
+            poll-interval-ticks: 4
+            # Animation speed: 2 = fast & snappy (0.8s total), 3 = slightly slower (1.2s total)
+            ticks-per-frame: 2
+            gain-color: "#5BFF82"
+            loss-color: "#FF5E5E"
+            gain-sound: "minecraft:entity.experience_orb.pickup"
+            loss-sound: "minecraft:ui.button.click"
+            sound-volume: 0.45
 
         colors:
           name: "#FCC860"

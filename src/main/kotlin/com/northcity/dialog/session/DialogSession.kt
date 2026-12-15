@@ -159,14 +159,23 @@ class DialogSession(
         onCancel()
     }
 
+    fun forceRefresh() {
+        if (isFinished || !player.isOnline || isBedrock) return
+        renderJavaHud()
+    }
+
     fun clearHud() {
-        player.sendActionBar(Component.empty())
+        if (!isBedrock && com.northcity.dialog.config.DialogConfig.moneyHud.enabled) {
+            player.sendActionBar(com.northcity.dialog.render.MoneyHudRenderer.composeFor(player))
+        } else {
+            player.sendActionBar(Component.empty())
+        }
     }
 
     private fun renderJavaHud() {
         dirty = false
         ticksSinceLastRender = 0
-        val hud = HudComposer.compose(
+        val dialogHud = HudComposer.compose(
             theme = theme,
             speakerChars = speakerChars,
             fullLines = lines,
@@ -176,7 +185,8 @@ class DialogSession(
             selectedIndex = selectedOption,
             showOptions = isTypingComplete && options.isNotEmpty()
         )
-        player.sendActionBar(hud)
+        val moneyHud = com.northcity.dialog.render.MoneyHudRenderer.composeFor(player)
+        player.sendActionBar(Component.text().append(dialogHud).append(moneyHud).build())
     }
 
     private fun renderBedrock(sendChatHeader: Boolean) {
