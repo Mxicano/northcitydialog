@@ -1,0 +1,47 @@
+name: Build NorthCityDialog Paper Plugin
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12'
+
+      - name: Build Paper Plugin JAR
+        run: gradle clean jar --no-daemon
+
+      - name: Verify Plugin JAR Contents
+        run: |
+          python3 - <<'EOF'
+          import pathlib, zipfile
+
+          jar_path = pathlib.Path("build/libs/NorthCityDialog-1.0.0.jar")
+          assert jar_path.exists(), f"Missing JAR at {jar_path}"
+          with zipfile.ZipFile(jar_path, "r") as zf:
+              names = set(zf.namelist())
+              assert "plugin.yml" in names, "Missing plugin.yml in JAR!"
+              assert "com/northcity/dialog/NorthCityDialogPlugin.class" in names, "Missing main plugin class!"
+              assert any(n.startswith("kotlin/") for n in names), "Missing bundled kotlin-stdlib!"
+          print(f"VERIFIED OK: {jar_path} ({jar_path.stat().st_size} bytes)")
+          EOF
+
+      - name: Upload NorthCityDialog Plugin JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: NorthCityDialog-Paper-1.21.4-JAR
+          path: build/libs/NorthCityDialog-1.0.0.jar
