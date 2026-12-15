@@ -41,11 +41,11 @@ object FontMetrics {
     }
 
     private val NEG_SHIFTS = listOf(
-        256 to '\uF008', 128 to '\uF007', 64 to '\uF006', 32 to '\uF005',
+        512 to '\uF009', 256 to '\uF008', 128 to '\uF007', 64 to '\uF006', 32 to '\uF005',
         16 to '\uF004', 8 to '\uF003', 4 to '\uF002', 2 to '\uF001', 1 to '\uF000'
     )
     private val POS_SHIFTS = listOf(
-        256 to '\uF108', 128 to '\uF107', 64 to '\uF106', 32 to '\uF105',
+        512 to '\uF109', 256 to '\uF108', 128 to '\uF107', 64 to '\uF106', 32 to '\uF105',
         16 to '\uF104', 8 to '\uF103', 4 to '\uF102', 2 to '\uF101', 1 to '\uF100'
     )
 

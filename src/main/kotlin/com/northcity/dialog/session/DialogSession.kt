@@ -10,10 +10,8 @@ import net.kyori.adventure.sound.Sound
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
 import net.kyori.adventure.text.format.TextDecoration
-import net.kyori.adventure.title.Title
 import org.bukkit.Location
 import org.bukkit.entity.Player
-import java.time.Duration
 
 class DialogSession(
     val player: Player,
@@ -84,7 +82,7 @@ class DialogSession(
         ticksSinceLastRender++
 
         if (isBedrock) {
-            if (ticksSinceLastRender >= 20) {
+            if (ticksSinceLastRender >= 18) {
                 renderBedrock(sendChatHeader = false)
             }
             return
@@ -99,7 +97,8 @@ class DialogSession(
             }
         }
 
-        if (dirty || ticksSinceLastRender >= 25) {
+        // ActionBar stays 100% opaque for 40 ticks; refreshing every 18 ticks keeps it rock-solid with zero fade
+        if (dirty || ticksSinceLastRender >= 18) {
             renderJavaHud()
         }
     }
@@ -161,11 +160,7 @@ class DialogSession(
     }
 
     fun clearHud() {
-        if (isBedrock) {
-            player.sendActionBar(Component.empty())
-        } else {
-            player.clearTitle()
-        }
+        player.sendActionBar(Component.empty())
     }
 
     private fun renderJavaHud() {
@@ -176,12 +171,12 @@ class DialogSession(
             speakerChars = speakerChars,
             fullLines = lines,
             revealedChars = revealedChars,
+            isTypingComplete = isTypingComplete,
             options = options,
             selectedIndex = selectedOption,
             showOptions = isTypingComplete && options.isNotEmpty()
         )
-        val times = Title.Times.times(Duration.ZERO, Duration.ofSeconds(3), Duration.ZERO)
-        player.showTitle(Title.title(Component.empty(), hud, times))
+        player.sendActionBar(hud)
     }
 
     private fun renderBedrock(sendChatHeader: Boolean) {
@@ -199,7 +194,7 @@ class DialogSession(
                 .append(Component.text("(Scroll/1-9 | F Confirm | Shift Exit)", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
         } else {
             Component.text("[$speakerPlain] ", theme.nameColor, TextDecoration.BOLD)
-                .append(Component.text("Press [F] to continue | [Shift] to exit", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
+                .append(Component.text("Press [F] Next | [Shift] Exit", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
         }
         player.sendActionBar(bar)
     }

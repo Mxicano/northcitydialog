@@ -19,7 +19,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
             pluginCmd.tabCompleter = cmd
         }
 
-        logger.info("NorthCityDialog v1.0.0 enabled! Loaded ${DialogueRegistry.count()} dialogue(s). Use /ncdialog test in-game.")
+        logger.info("NorthCityDialog v1.1.0 enabled! Loaded ${DialogueRegistry.count()} dialogue(s). Use /ncdialog test in-game.")
     }
 
     override fun onDisable() {

@@ -111,7 +111,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 val bedrockInfo = if (sender is Player) PlatformHooks.isBedrockPlayer(sender).toString() else "N/A"
                 val cfg = DialogConfig.baseTheme
                 sender.sendMessage(
-                    Component.text("[NorthCityDialog v1.0.0] ", accent)
+                    Component.text("[NorthCityDialog v1.1.0] ", accent)
                         .append(Component.text("Dialogues: ${DialogueRegistry.count()} | Active: ${DialogManager.activeCount()} | Freeze: ${cfg.freezeMode} | Bedrock: $bedrockInfo", NamedTextColor.GRAY))
                 )
             }
