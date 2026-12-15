@@ -1,0 +1,22 @@
+name: NorthCityDialog
+version: 1.0.0
+main: com.northcity.dialog.NorthCityDialogPlugin
+api-version: '1.21'
+author: NorthCity
+description: Urban Metro Noir RPG dialogue HUD plugin for North City (works standalone & with Typewriter)
+softdepend:
+  - Typewriter
+  - PlaceholderAPI
+  - floodgate
+commands:
+  ncdialog:
+    description: Open, test, reload, and manage North City RPG dialogues
+    usage: /ncdialog <test|start|say|close|list|reload|status>
+    aliases:
+      - northcitydialog
+      - ncd
+    permission: northcity.dialog.admin
+permissions:
+  northcity.dialog.admin:
+    description: Allows managing and triggering North City dialogues
+    default: op
