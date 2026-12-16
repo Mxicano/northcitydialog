@@ -149,11 +149,11 @@ object PhoneManager : Listener {
     }
 
     @Suppress("DEPRECATION")
-    private fun appIcon(cmd: Int, title: String, sub: String, subCol: TextColor, desc: String, footer: String? = null): ItemStack {
+    private fun appIcon(cmd: Int, title: String, sub: String, subCol: TextColor, description: String, footer: String? = null): ItemStack {
         return ItemStack(Material.PAPER, 1).apply {
             editMeta { m ->
                 m.setCustomModelData(cmd)
-                FarmingItems.applySchedule1Tooltip(m, title, sub, subCol, desc, footer)
+                FarmingItems.applySchedule1Tooltip(m, title, sub, subCol, description, footer)
             }
         }
     }

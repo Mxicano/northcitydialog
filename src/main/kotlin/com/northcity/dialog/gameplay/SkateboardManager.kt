@@ -162,7 +162,7 @@ object SkateboardManager : Listener {
                 player.world.spawnParticle(Particle.DUST, loc.x, loc.y + 0.08, loc.z, 2, 0.15, 0.02, 0.15, 0.0, dust)
                 if (tickCounter % 3 == 0) {
                     runCatching {
-                        val s = Sound.sound(Key.key("luxtw:skateboard.roll"), Sound.Source.PLAYERS, 0.45f, 1.0f)
+                        val s = Sound.sound(Key.key("luxtw:skateboard.roll"), Sound.Source.PLAYER, 0.45f, 1.0f)
                         player.playSound(s, Sound.Emitter.self())
                     }
                 }

@@ -189,7 +189,7 @@ object PropertyManager : Listener {
         }
         val removed = instances.entries.removeIf { it.value.ownerUuid == uuid }
         for (inst in instances.values) {
-            inst.trustedGuests.remove(uuid)
+            inst.guests.remove(uuid)
         }
         if (removed) saveInstances()
     }

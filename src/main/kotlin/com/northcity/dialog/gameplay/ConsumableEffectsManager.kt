@@ -108,7 +108,7 @@ object ConsumableEffectsManager : Listener {
         }
 
         runCatching {
-            val s = Sound.sound(Key.key("minecraft:entity.generic.drink"), Sound.Source.PLAYERS, 0.8f, 1.1f)
+            val s = Sound.sound(Key.key("minecraft:entity.generic.drink"), Sound.Source.PLAYER, 0.8f, 1.1f)
             player.playSound(s, Sound.Emitter.self())
         }
         player.sendMessage(
