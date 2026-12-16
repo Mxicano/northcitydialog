@@ -50,7 +50,7 @@ object DamageVignetteManager : Listener {
             heartbeatCounter++
             val cfg = DialogConfig.vitals
             for (player in Bukkit.getOnlinePlayers()) {
-                if (cfg.disableHunger && player.foodLevel < 20) {
+                if (cfg.disableHunger && !StaminaManager.isExhausted(player.uniqueId) && player.foodLevel < 20) {
                     player.foodLevel = 20
                     player.saturation = 20f
                 }
@@ -94,7 +94,7 @@ object DamageVignetteManager : Listener {
     }
 
     private fun initPlayer(player: Player) {
-        if (DialogConfig.vitals.disableHunger) {
+        if (DialogConfig.vitals.disableHunger && !StaminaManager.isExhausted(player.uniqueId)) {
             player.foodLevel = 20
             player.saturation = 20f
         }
@@ -161,8 +161,13 @@ object DamageVignetteManager : Listener {
         if (!DialogConfig.vitals.disableHunger) return
         val player = event.entity as? Player ?: return
         event.isCancelled = true
-        player.foodLevel = 20
-        player.saturation = 20f
+        if (StaminaManager.isExhausted(player.uniqueId)) {
+            if (player.foodLevel != 6) player.foodLevel = 6
+            player.saturation = 0f
+        } else {
+            player.foodLevel = 20
+            player.saturation = 20f
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
