@@ -18,9 +18,7 @@ object WaypointGraph {
         nodes.clear()
         if (!f.exists()) {
             f.parentFile?.mkdirs()
-            f.writeText("# North City Waypoint Graph — Create nodes in-game with /ncdialog node add <id> and /ncdialog node link <id1> <id2>
-nodes: {}
-", Charsets.UTF_8)
+            f.writeText("# North City Waypoint Graph — Create nodes in-game with /ncdialog node add <id> and /ncdialog node link <id1> <id2>\nnodes: {}\n", Charsets.UTF_8)
             return
         }
 
