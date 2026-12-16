@@ -1,10 +1,14 @@
 package com.northcity.dialog.machine
 
+import com.northcity.dialog.catalog.Schedule1Catalog
 import com.northcity.dialog.config.DialogConfig
 import com.northcity.dialog.farming.CustomItemKind
 import com.northcity.dialog.farming.FarmingItems
 import com.northcity.dialog.farming.ProductRarity
 import com.northcity.dialog.farming.StrainType
+import com.northcity.dialog.phone.ProductCatalogManager
+import com.northcity.dialog.progression.RankManager
+import com.northcity.dialog.util.SafeStorage
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.sound.Sound
 import net.kyori.adventure.text.Component
@@ -32,6 +36,7 @@ import org.bukkit.event.block.BlockPlaceEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
+import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import org.bukkit.scheduler.BukkitTask
 import java.io.File
@@ -48,12 +53,20 @@ enum class MachineType(
 ) {
     PACKAGING("packaging", "Packaging Station", TextColor.color(0x58B8C2), Material.SMITHING_TABLE, CustomItemKind.MACHINE_PACKAGING),
     MIXING("mixing", "Mixing Station", TextColor.color(0xC692FA), Material.BREWING_STAND, CustomItemKind.MACHINE_MIXING),
-    DRYING("drying", "Drying Rack", TextColor.color(0xFCC860), Material.CAMPFIRE, CustomItemKind.MACHINE_DRYING);
+    DRYING("drying", "Drying Rack", TextColor.color(0xFCC860), Material.CAMPFIRE, CustomItemKind.MACHINE_DRYING),
+    CHEMISTRY("chemistry", "Chemistry Station", TextColor.color(0x58C4F6), Material.BREWING_STAND, CustomItemKind.MACHINE_CHEMISTRY),
+    LAB_OVEN("lab_oven", "Lab Oven", TextColor.color(0xFB923C), Material.BLAST_FURNACE, CustomItemKind.MACHINE_LAB_OVEN),
+    CAULDRON("cauldron", "Cauldron", TextColor.color(0x7CD676), Material.CAULDRON, CustomItemKind.MACHINE_CAULDRON),
+    BRICK_PRESS("brick_press", "Brick Press", TextColor.color(0xFACC15), Material.STONECUTTER, CustomItemKind.MACHINE_BRICK_PRESS);
 
     fun durationSeconds(): Int = when (this) {
         PACKAGING -> DialogConfig.machines.packagingSeconds
         MIXING -> DialogConfig.machines.mixingSeconds
         DRYING -> DialogConfig.machines.dryingSeconds
+        CHEMISTRY -> 25
+        LAB_OVEN -> 30
+        CAULDRON -> 35
+        BRICK_PRESS -> 12
     }
 
     companion object {
@@ -70,11 +83,15 @@ data class PlacedMachine(
     val y: Int,
     val z: Int,
     var inputStrain: StrainType? = null,
+    var inputCatalogId: String? = null,
     var inputRarity: ProductRarity = ProductRarity.STANDARD,
     var inputAmount: Int = 0,
     var inputMixed: Boolean = false,
     var outputAsJar: Boolean = false,
-    var waitingForMixer: Boolean = false,
+    var mixerId: String? = null,
+    var mixerName: String? = null,
+    var mixerEffect: String? = null,
+    var recipeStep: Int = 0,
     var startedAtMs: Long = 0L,
     var durationMs: Long = 0L,
     var holoUuid: UUID? = null
@@ -84,7 +101,8 @@ data class PlacedMachine(
         return Location(w, x.toDouble(), y.toDouble(), z.toDouble())
     }
 
-    fun isProcessing(): Boolean = inputStrain != null && !waitingForMixer && startedAtMs > 0L
+    fun hasInput(): Boolean = inputStrain != null || !inputCatalogId.isNullOrBlank()
+    fun isProcessing(): Boolean = hasInput() && recipeStep == 0 && startedAtMs > 0L
 
     fun progress(nowMs: Long = System.currentTimeMillis()): Double {
         if (!isProcessing() || durationMs <= 0L) return 0.0
@@ -101,6 +119,8 @@ object MachineManager : Listener {
         Material.SUGAR, Material.GLOWSTONE_DUST, Material.HONEY_BOTTLE,
         Material.POTION, Material.REDSTONE, Material.COCOA_BEANS, Material.SWEET_BERRIES
     )
+    private val PSEUDO_IDS = setOf("low_quality_pseudo", "pseudo", "high_quality_pseudo")
+    private val LIQUID_LAB_IDS = setOf("liquid_meth", "liquid_baby_blue", "liquid_biker_crank", "liquid_glass", "cocaine_base")
 
     private lateinit var plugin: Plugin
     private lateinit var saveFile: File
@@ -138,8 +158,16 @@ object MachineManager : Listener {
     }
 
     fun machineCount(): Int = machines.size
+    fun hasMachineAt(worldName: String, x: Int, y: Int, z: Int): Boolean = machines.containsKey(keyOf(worldName, x, y, z))
 
     private fun keyOf(worldName: String, x: Int, y: Int, z: Int): String = "$worldName:$x:$y:$z"
+
+    private fun catalogIdOf(stack: ItemStack?): String? {
+        if (stack == null || stack.type.isAir) return null
+        return stack.itemMeta?.persistentDataContainer
+            ?.get(Schedule1Catalog.catalogIdKey, PersistentDataType.STRING)
+            ?.lowercase()
+    }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     fun onPlaceMachine(event: BlockPlaceEvent) {
@@ -186,7 +214,16 @@ object MachineManager : Listener {
         machine.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
         saveMachines()
         event.isDropItems = false
-        b.world.dropItemNaturally(b.location.add(0.5, 0.5, 0.5), FarmingItems.createMachineItem(machine.type.itemKind))
+        val dropLoc = b.location.add(0.5, 0.5, 0.5)
+        b.world.dropItemNaturally(dropLoc, FarmingItems.createMachineItem(machine.type.itemKind))
+        val loadedStrain = machine.inputStrain
+        if (loadedStrain != null && machine.inputAmount > 0) {
+            b.world.dropItemNaturally(dropLoc, FarmingItems.createBud(loadedStrain, machine.inputRarity, machine.inputAmount, mixed = machine.inputMixed))
+        } else if (!machine.inputCatalogId.isNullOrBlank() && machine.inputAmount > 0) {
+            Schedule1Catalog.createItem(machine.inputCatalogId!!, machine.inputAmount)?.let {
+                b.world.dropItemNaturally(dropLoc, it)
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -202,37 +239,20 @@ object MachineManager : Listener {
         val nowMs = System.currentTimeMillis()
 
         if (m.isReady(nowMs)) {
-            val strain = m.inputStrain!!
-            val reward = when (m.type) {
-                MachineType.PACKAGING -> if (m.outputAsJar) {
-                    FarmingItems.createJar(strain, m.inputRarity, 1, mixed = m.inputMixed)
-                } else {
-                    FarmingItems.createBaggie(strain, m.inputRarity, m.inputAmount, mixed = m.inputMixed)
+            val (reward, xpReward) = buildMachineOutput(player, m)
+            if (reward != null) {
+                val leftovers = player.inventory.addItem(reward)
+                for (extra in leftovers.values) {
+                    player.world.dropItemNaturally(player.location, extra)
                 }
-                MachineType.MIXING -> FarmingItems.createBud(strain, m.inputRarity, m.inputAmount, mixed = true)
-                MachineType.DRYING -> FarmingItems.createBud(strain, m.inputRarity.upgrade(1), m.inputAmount, mixed = m.inputMixed)
             }
-            val leftovers = player.inventory.addItem(reward)
-            for (extra in leftovers.values) {
-                player.world.dropItemNaturally(player.location, extra)
-            }
-
-            m.inputStrain = null
-            m.inputAmount = 0
-            m.inputMixed = false
-            m.outputAsJar = false
-            m.waitingForMixer = false
-            m.startedAtMs = 0L
-            m.durationMs = 0L
+            resetMachineState(m)
             updateHologram(m, nowMs)
             saveMachines()
 
             playSound(player, "minecraft:entity.experience_orb.pickup", 1.45f)
             b.world.spawnParticle(Particle.HAPPY_VILLAGER, b.location.add(0.5, 1.1, 0.5), 10, 0.25, 0.15, 0.25)
-            player.sendMessage(
-                Component.text("[${m.type.displayName}] ", m.type.accent, TextDecoration.BOLD)
-                    .append(Component.text("Collected finished product!", NamedTextColor.GREEN).decoration(TextDecoration.BOLD, false))
-            )
+            RankManager.addXp(player, xpReward, m.type.displayName)
             return
         }
 
@@ -240,18 +260,204 @@ object MachineManager : Listener {
             val remSec = (((m.startedAtMs + m.durationMs) - nowMs) / 1000L).coerceAtLeast(1L)
             player.sendMessage(
                 Component.text("[${m.type.displayName}] ", m.type.accent)
-                    .append(Component.text("Processing ${m.inputStrain!!.displayName}... ${remSec}s left.", NamedTextColor.GRAY))
+                    .append(Component.text("Processing... ${remSec}s left.", NamedTextColor.GRAY))
             )
             return
         }
 
         val hand = player.inventory.itemInMainHand
         val handKind = FarmingItems.getKind(hand)
+        val handCatId = catalogIdOf(hand)
 
-        if (m.type == MachineType.MIXING && m.waitingForMixer) {
-            if (com.northcity.dialog.catalog.Schedule1Catalog.isMixer(hand) || hand.type in VALID_MIXERS) {
+        when (m.type) {
+            MachineType.CHEMISTRY -> handleChemistryInput(player, m, hand, handCatId, nowMs)
+            MachineType.LAB_OVEN -> handleLabOvenInput(player, m, hand, handCatId, nowMs)
+            MachineType.CAULDRON -> handleCauldronInput(player, m, hand, handKind, handCatId, nowMs)
+            MachineType.BRICK_PRESS -> handleBrickPressInput(player, m, hand, handKind, handCatId, nowMs)
+            MachineType.PACKAGING, MachineType.MIXING, MachineType.DRYING ->
+                handleClassicBudMachine(player, m, hand, handKind, nowMs)
+        }
+    }
+
+    private fun buildMachineOutput(player: Player, m: PlacedMachine): Pair<ItemStack?, Int> {
+        return when (m.type) {
+            MachineType.PACKAGING -> {
+                val st = m.inputStrain ?: return null to 0
+                val item = if (m.outputAsJar) {
+                    FarmingItems.createJar(st, m.inputRarity, 1, mixed = m.inputMixed)
+                } else {
+                    FarmingItems.createBaggie(st, m.inputRarity, m.inputAmount, mixed = m.inputMixed)
+                }
+                item to (if (m.outputAsJar) 25 else 12)
+            }
+            MachineType.MIXING -> {
+                val st = m.inputStrain ?: return null to 0
+                val mId = m.mixerId ?: "special_mix"
+                val mName = m.mixerName ?: "Mixer"
+                val mEff = m.mixerEffect ?: "Enhanced"
+                val discovered = ProductCatalogManager.discoverCustomMix(player, st, mId, mName, mEff)
+                FarmingItems.createBud(st, m.inputRarity, m.inputAmount, mixed = true, customMixName = discovered.displayName, customMixEffect = mEff) to 25
+            }
+            MachineType.DRYING -> {
+                val st = m.inputStrain ?: return null to 0
+                FarmingItems.createBud(st, m.inputRarity.upgrade(1), m.inputAmount, mixed = m.inputMixed) to 20
+            }
+            MachineType.CHEMISTRY -> {
+                val outId = when (m.inputCatalogId) {
+                    "high_quality_pseudo" -> "liquid_baby_blue"
+                    "pseudo" -> "liquid_meth"
+                    else -> "liquid_biker_crank"
+                }
+                Schedule1Catalog.createItem(outId, 1) to 30
+            }
+            MachineType.LAB_OVEN -> {
+                val (outId, qty) = when (m.inputCatalogId) {
+                    "liquid_baby_blue" -> "baby_blue" to 8
+                    "liquid_glass" -> "glass" to 8
+                    "liquid_biker_crank" -> "biker_crank" to 8
+                    "cocaine_base" -> "cocaine" to 8
+                    else -> "meth" to 8
+                }
+                Schedule1Catalog.createItem(outId, qty) to 40
+            }
+            MachineType.CAULDRON -> {
+                Schedule1Catalog.createItem("cocaine_base", 1) to 35
+            }
+            MachineType.BRICK_PRESS -> {
+                val st = m.inputStrain
+                val item = if (st != null) {
+                    val bCmd = when (st) {
+                        StrainType.OG_KUSH -> 1901
+                        StrainType.SOUR_DIESEL -> 1902
+                        StrainType.GREEN_CRACK -> 1903
+                        StrainType.GRANDDADDY_PURPLE -> 1904
+                    }
+                    FarmingItems.createBrick(st, st.displayName, bCmd, m.inputRarity, 1, m.inputMixed)
+                } else if (m.inputCatalogId == "cocaine") {
+                    FarmingItems.createBrick(null, "Refined Powder", 1906, m.inputRarity, 1, false)
+                } else {
+                    FarmingItems.createBrick(null, "Crystal Product", 1905, m.inputRarity, 1, false)
+                }
+                item to 45
+            }
+        }
+    }
+
+    private fun handleChemistryInput(player: Player, m: PlacedMachine, hand: ItemStack, handCatId: String?, nowMs: Long) {
+        when (m.recipeStep) {
+            0 -> {
+                if (handCatId !in PSEUDO_IDS) {
+                    player.sendMessage(Component.text("[Chemistry Station] Step 1: Right-click with Pseudo (Low/Standard/High Quality)!", m.type.accent))
+                    return
+                }
                 consumeAmount(player, hand, 1)
-                m.waitingForMixer = false
+                m.inputCatalogId = handCatId
+                m.inputAmount = 1
+                m.recipeStep = 1
+                playSound(player, "minecraft:item.bottle.fill", 1.1f)
+                player.sendMessage(Component.text("[Chemistry Station] Loaded Pseudo! Step 2: Add 1x Acid.", m.type.accent))
+            }
+            1 -> {
+                if (handCatId != "acid") {
+                    player.sendMessage(Component.text("[Chemistry Station] Step 2: Hold Acid & right-click!", m.type.accent))
+                    return
+                }
+                consumeAmount(player, hand, 1)
+                m.recipeStep = 2
+                playSound(player, "minecraft:block.brewing_stand.brew", 1.0f)
+                player.sendMessage(Component.text("[Chemistry Station] Added Acid! Step 3: Add 1x Phosphorus to start synthesis.", m.type.accent))
+            }
+            else -> {
+                if (handCatId != "phosphorus") {
+                    player.sendMessage(Component.text("[Chemistry Station] Step 3: Hold Phosphorus & right-click to cook!", m.type.accent))
+                    return
+                }
+                consumeAmount(player, hand, 1)
+                m.recipeStep = 0
+                m.startedAtMs = nowMs
+                m.durationMs = m.type.durationSeconds() * 1000L
+                playSound(player, "minecraft:block.brewing_stand.brew", 1.35f)
+            }
+        }
+        updateHologram(m, nowMs)
+        saveMachines()
+    }
+
+    private fun handleLabOvenInput(player: Player, m: PlacedMachine, hand: ItemStack, handCatId: String?, nowMs: Long) {
+        if (handCatId !in LIQUID_LAB_IDS) {
+            player.sendMessage(Component.text("[Lab Oven] Right-click with Liquid Crystal Mix (from Chemistry Station) or Coca Paste Base (from Cauldron)!", m.type.accent))
+            return
+        }
+        consumeAmount(player, hand, 1)
+        m.inputCatalogId = handCatId
+        m.inputAmount = 1
+        m.recipeStep = 0
+        m.startedAtMs = nowMs
+        m.durationMs = m.type.durationSeconds() * 1000L
+        playSound(player, "minecraft:block.blastfurnace.fire_crackle", 1.15f)
+        updateHologram(m, nowMs)
+        saveMachines()
+    }
+
+    private fun handleCauldronInput(player: Player, m: PlacedMachine, hand: ItemStack, handKind: CustomItemKind?, handCatId: String?, nowMs: Long) {
+        if (m.recipeStep == 0) {
+            val isCoca = (handKind == CustomItemKind.COCA_LEAF || handCatId == "coca_leaf")
+            if (!isCoca || hand.amount < 4) {
+                player.sendMessage(Component.text("[Cauldron] Step 1: Hold at least 4x Coca Leaf and right-click!", m.type.accent))
+                return
+            }
+            consumeAmount(player, hand, 4)
+            m.inputCatalogId = "coca_leaf"
+            m.inputAmount = 4
+            m.recipeStep = 1
+            playSound(player, "minecraft:item.bucket.fill", 1.0f)
+            player.sendMessage(Component.text("[Cauldron] Loaded 4x Coca Leaf! Step 2: Add 1x Gasoline to boil into Coca Paste Base.", m.type.accent))
+        } else {
+            if (handCatId != "gasoline") {
+                player.sendMessage(Component.text("[Cauldron] Step 2: Hold 1x Gasoline (from Gas-Mart) & right-click!", m.type.accent))
+                return
+            }
+            consumeAmount(player, hand, 1)
+            m.recipeStep = 0
+            m.startedAtMs = nowMs
+            m.durationMs = m.type.durationSeconds() * 1000L
+            playSound(player, "minecraft:block.campfire.crackle", 1.25f)
+        }
+        updateHologram(m, nowMs)
+        saveMachines()
+    }
+
+    private fun handleBrickPressInput(player: Player, m: PlacedMachine, hand: ItemStack, handKind: CustomItemKind?, handCatId: String?, nowMs: Long) {
+        val validBud = (handKind == CustomItemKind.BUD && FarmingItems.getStrain(hand) != null)
+        val validHard = (handKind == CustomItemKind.CRYSTAL_SHARD || handKind == CustomItemKind.POWDER_ROCK || handCatId in setOf("meth", "baby_blue", "biker_crank", "glass", "cocaine"))
+        if ((!validBud && !validHard) || hand.amount < 20) {
+            player.sendMessage(Component.text("[Brick Press] Hold 20x Buds, Crystal Product, or Refined Powder to press into a 20x Brick!", m.type.accent))
+            return
+        }
+        consumeAmount(player, hand, 20)
+        m.inputStrain = if (validBud) FarmingItems.getStrain(hand) else null
+        m.inputCatalogId = if (validBud) null else (handCatId ?: if (handKind == CustomItemKind.POWDER_ROCK) "cocaine" else "meth")
+        m.inputRarity = FarmingItems.getRarity(hand)
+        m.inputMixed = FarmingItems.isMixed(hand)
+        m.inputAmount = 20
+        m.recipeStep = 0
+        m.startedAtMs = nowMs
+        m.durationMs = m.type.durationSeconds() * 1000L
+        playSound(player, "minecraft:block.piston.extend", 0.9f)
+        updateHologram(m, nowMs)
+        saveMachines()
+    }
+
+    private fun handleClassicBudMachine(player: Player, m: PlacedMachine, hand: ItemStack, handKind: CustomItemKind?, nowMs: Long) {
+        if (m.type == MachineType.MIXING && m.recipeStep == 1) {
+            if (Schedule1Catalog.isMixer(hand) || hand.type in VALID_MIXERS) {
+                val catId = catalogIdOf(hand)
+                val catDef = Schedule1Catalog.get(catId)
+                m.mixerId = catDef?.id ?: hand.type.name.lowercase()
+                m.mixerName = catDef?.displayName ?: hand.type.name.lowercase().replace("_", " ").replaceFirstChar { it.uppercase() }
+                m.mixerEffect = Schedule1Catalog.getMixerEffect(hand) ?: "Enhanced"
+                consumeAmount(player, hand, 1)
+                m.recipeStep = 0
                 m.startedAtMs = nowMs
                 m.durationMs = m.type.durationSeconds() * 1000L
                 updateHologram(m, nowMs)
@@ -295,7 +501,6 @@ object MachineManager : Listener {
         }
 
         consumeAmount(player, hand, loadCount)
-
         m.inputStrain = strain
         m.inputRarity = rarity
         m.inputAmount = loadCount
@@ -303,19 +508,33 @@ object MachineManager : Listener {
         m.outputAsJar = wantsJar
 
         if (m.type == MachineType.MIXING) {
-            m.waitingForMixer = true
+            m.recipeStep = 1
             m.startedAtMs = 0L
             m.durationMs = 0L
             playSound(player, "minecraft:item.bottle.fill", 1.1f)
-            player.sendMessage(Component.text("[Mixing Station] Loaded ${loadCount}x ${strain.displayName}. Now right-click with a Mixer (Sugar / Energy Drink / Glowstone)!", m.type.accent))
+            player.sendMessage(Component.text("[Mixing Station] Loaded ${loadCount}x ${strain.displayName}. Now right-click with any Gas-Mart Mixer!", m.type.accent))
         } else {
-            m.waitingForMixer = false
+            m.recipeStep = 0
             m.startedAtMs = nowMs
             m.durationMs = m.type.durationSeconds() * 1000L
             playSound(player, "minecraft:block.barrel.open", 1.25f)
         }
         updateHologram(m, nowMs)
         saveMachines()
+    }
+
+    private fun resetMachineState(m: PlacedMachine) {
+        m.inputStrain = null
+        m.inputCatalogId = null
+        m.inputAmount = 0
+        m.inputMixed = false
+        m.outputAsJar = false
+        m.mixerId = null
+        m.mixerName = null
+        m.mixerEffect = null
+        m.recipeStep = 0
+        m.startedAtMs = 0L
+        m.durationMs = 0L
     }
 
     private fun tickMachines() {
@@ -344,7 +563,7 @@ object MachineManager : Listener {
 
         val holoLoc = loc.clone().add(0.5, 1.45, 0.5)
         val disp = loc.world.spawn(holoLoc, TextDisplay::class.java) { td ->
-            td.isPersistent = false
+            SafeStorage.tagManagedDisplay(td)
             td.billboard = Display.Billboard.CENTER
             td.isShadowed = true
             td.backgroundColor = Color.fromARGB(180, 12, 15, 22)
@@ -355,27 +574,35 @@ object MachineManager : Listener {
 
     private fun buildMachineHoloText(m: PlacedMachine, nowMs: Long): Component {
         val header = Component.text(m.type.displayName, m.type.accent, TextDecoration.BOLD)
-        if (m.inputStrain == null) {
-            val idleHint = if (m.type == MachineType.PACKAGING) {
-                "Right-Click: Baggie (1x) | Shift+Click: Jar (5x)"
-            } else {
-                "Idle • Right-Click w/ Buds"
+        if (!m.hasInput()) {
+            val idleHint = when (m.type) {
+                MachineType.PACKAGING -> "Right-Click: Baggie (1x) | Shift: Jar (5x)"
+                MachineType.CHEMISTRY -> "Idle • Load Pseudo -> Acid -> Phosphorus"
+                MachineType.LAB_OVEN -> "Idle • Load Liquid Mix or Coca Base"
+                MachineType.CAULDRON -> "Idle • Load 4x Coca Leaf -> 1x Gasoline"
+                MachineType.BRICK_PRESS -> "Idle • Load 20x Product -> 1x Brick"
+                else -> "Idle • Right-Click w/ Buds"
             }
-            return header.append(Component.newline())
-                .append(Component.text(idleHint, NamedTextColor.GRAY))
+            return header.append(Component.newline()).append(Component.text(idleHint, NamedTextColor.GRAY))
         }
-        if (m.waitingForMixer) {
-            return header.append(Component.newline())
-                .append(Component.text("Add Mixer Ingredient!", TextColor.color(0xFCC860), TextDecoration.BOLD))
+        if (m.recipeStep > 0) {
+            val needText = when {
+                m.type == MachineType.MIXING -> "Add Gas-Mart Mixer!"
+                m.type == MachineType.CHEMISTRY && m.recipeStep == 1 -> "Step 2/3: Add Acid!"
+                m.type == MachineType.CHEMISTRY && m.recipeStep == 2 -> "Step 3/3: Add Phosphorus!"
+                m.type == MachineType.CAULDRON -> "Step 2/2: Add Gasoline!"
+                else -> "Add Next Ingredient!"
+            }
+            return header.append(Component.newline()).append(Component.text(needText, TextColor.color(0xFCC860), TextDecoration.BOLD))
         }
         if (m.isReady(nowMs)) {
-            return header.append(Component.newline())
-                .append(Component.text("✔ READY! Right-Click to Collect", TextColor.color(0x5BFF82), TextDecoration.BOLD))
+            return header.append(Component.newline()).append(Component.text("✔ READY! Right-Click to Collect", TextColor.color(0x5BFF82), TextDecoration.BOLD))
         }
         val pct = (m.progress(nowMs) * 100.0).roundToInt().coerceIn(0, 99)
         val filled = (pct / 10).coerceIn(0, 10)
+        val batchName = m.inputStrain?.displayName ?: Schedule1Catalog.get(m.inputCatalogId)?.displayName ?: "Batch"
         return header.append(Component.newline())
-            .append(Component.text("${m.inputStrain!!.displayName} ", m.inputStrain!!.color))
+            .append(Component.text("$batchName ", NamedTextColor.WHITE))
             .append(Component.text("$pct%", TextColor.color(0xFCC860), TextDecoration.BOLD))
             .append(Component.newline())
             .append(Component.text("█".repeat(filled), m.type.accent))
@@ -423,8 +650,7 @@ object MachineManager : Listener {
 
     private fun loadMachines() {
         machines.clear()
-        if (!saveFile.exists()) return
-        val yaml = YamlConfiguration.loadConfiguration(saveFile)
+        val yaml = SafeStorage.loadYaml(saveFile)
         val sec = yaml.getConfigurationSection("machines") ?: return
         for (k in sec.getKeys(false)) {
             val s = sec.getConfigurationSection(k) ?: continue
@@ -440,11 +666,15 @@ object MachineManager : Listener {
                 worldName = w,
                 x = x, y = y, z = z,
                 inputStrain = StrainType.parse(s.getString("strain")),
+                inputCatalogId = s.getString("cat-id"),
                 inputRarity = ProductRarity.parse(s.getString("rarity")),
                 inputAmount = s.getInt("amount", 0),
                 inputMixed = s.getBoolean("mixed", false),
                 outputAsJar = s.getBoolean("output-jar", false),
-                waitingForMixer = s.getBoolean("waiting-mixer", false),
+                mixerId = s.getString("mixer-id"),
+                mixerName = s.getString("mixer-name"),
+                mixerEffect = s.getString("mixer-effect"),
+                recipeStep = s.getInt("recipe-step", if (s.getBoolean("waiting-mixer", false)) 1 else 0),
                 startedAtMs = s.getLong("started-ms", 0L),
                 durationMs = s.getLong("duration-ms", 0L)
             )
@@ -462,14 +692,18 @@ object MachineManager : Listener {
             yaml.set("$p.y", m.y)
             yaml.set("$p.z", m.z)
             yaml.set("$p.strain", m.inputStrain?.id)
+            yaml.set("$p.cat-id", m.inputCatalogId)
             yaml.set("$p.rarity", m.inputRarity.id)
             yaml.set("$p.amount", m.inputAmount)
             yaml.set("$p.mixed", m.inputMixed)
             yaml.set("$p.output-jar", m.outputAsJar)
-            yaml.set("$p.waiting-mixer", m.waitingForMixer)
+            yaml.set("$p.mixer-id", m.mixerId)
+            yaml.set("$p.mixer-name", m.mixerName)
+            yaml.set("$p.mixer-effect", m.mixerEffect)
+            yaml.set("$p.recipe-step", m.recipeStep)
             yaml.set("$p.started-ms", m.startedAtMs)
             yaml.set("$p.duration-ms", m.durationMs)
         }
-        runCatching { yaml.save(saveFile) }
+        SafeStorage.saveYamlAsync(saveFile, yaml)
     }
 }

@@ -64,7 +64,7 @@ object CatalogMenuManager : Listener {
 
         val slots = listOf(10, 11, 12, 13, 14, 15, 16, 22)
         for ((idx, cat) in Schedule1Category.entries.withIndex()) {
-            val slot = slots.getOrElse(idx) { continue }
+            val slot = slots.getOrNull(idx) ?: continue
             val count = Schedule1Catalog.byCategory(cat).size
             val icon = ItemStack(cat.iconMaterial, 1).apply {
                 editMeta { m ->

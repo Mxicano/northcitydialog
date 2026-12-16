@@ -159,6 +159,11 @@ enum class CustomItemKind(val id: String) {
     MACHINE_PACKAGING("machine_packaging"),
     MACHINE_MIXING("machine_mixing"),
     MACHINE_DRYING("machine_drying"),
+    MACHINE_CHEMISTRY("machine_chemistry"),
+    MACHINE_LAB_OVEN("machine_lab_oven"),
+    MACHINE_CAULDRON("machine_cauldron"),
+    MACHINE_BRICK_PRESS("machine_brick_press"),
+    BRICK("brick"),
     MIXER_CUKE("mixer_cuke"),
     MIXER_ENERGY_DRINK("mixer_energy_drink"),
     COCA_LEAF("coca_leaf"),
@@ -269,6 +274,43 @@ object FarmingItems {
 
     fun isMixed(stack: ItemStack?): Boolean =
         stack?.itemMeta?.persistentDataContainer?.get(mixedKey, PersistentDataType.BYTE) == 1.toByte()
+
+    fun isPackagedProduct(stack: ItemStack?): Boolean {
+        val k = getKind(stack)
+        if (k == CustomItemKind.BRICK) return true
+        return (k == CustomItemKind.BAGGIE || k == CustomItemKind.JAR) && getStrain(stack) != null
+    }
+
+    fun calculatePackagedUnitValue(stack: ItemStack?): Double {
+        val kind = getKind(stack) ?: return 0.0
+        val rarity = getRarity(stack)
+        val mixedMult = if (isMixed(stack)) 1.5 else 1.0
+        if (kind == CustomItemKind.BRICK) {
+            val strain = getStrain(stack)
+            val base = strain?.baseStreetValue ?: 110.0
+            return kotlin.math.round(base * 20.0 * rarity.valueMultiplier * 1.55 * mixedMult)
+        }
+        val strain = getStrain(stack) ?: return 0.0
+        return when (kind) {
+            CustomItemKind.BAGGIE -> kotlin.math.round(strain.baseStreetValue * rarity.valueMultiplier * 1.35 * mixedMult)
+            CustomItemKind.JAR -> kotlin.math.round(strain.baseStreetValue * 5.0 * rarity.valueMultiplier * 1.45 * mixedMult)
+            else -> 0.0
+        }
+    }
+
+    fun calculatePackagedUnitValue(
+        isJar: Boolean,
+        strain: StrainType,
+        rarity: ProductRarity,
+        mixed: Boolean
+    ): Double {
+        val mixedMult = if (mixed) 1.5 else 1.0
+        return if (isJar) {
+            kotlin.math.round(strain.baseStreetValue * 5.0 * rarity.valueMultiplier * 1.45 * mixedMult)
+        } else {
+            kotlin.math.round(strain.baseStreetValue * rarity.valueMultiplier * 1.35 * mixedMult)
+        }
+    }
 
     @Suppress("DEPRECATION")
     private fun applyCmd(stack: ItemStack, cmd: Int) {
@@ -402,19 +444,31 @@ object FarmingItems {
             }
         }
 
-    fun createBud(strain: StrainType, rarity: ProductRarity, amount: Int = 1, mixed: Boolean = false): ItemStack =
+    fun createBud(
+        strain: StrainType,
+        rarity: ProductRarity,
+        amount: Int = 1,
+        mixed: Boolean = false,
+        customMixName: String? = null,
+        customMixEffect: String? = null
+    ): ItemStack =
         ItemStack(Material.GREEN_DYE, amount).apply {
             applyCmd(this, strain.budCmd)
             editMeta { m ->
                 val estVal = (strain.baseStreetValue * rarity.valueMultiplier * (if (mixed) 1.5 else 1.0)).toInt()
-                val title = if (mixed) "${strain.displayName} (Mixed)" else strain.displayName
+                val title = when {
+                    !customMixName.isNullOrBlank() -> customMixName
+                    mixed -> "${strain.displayName} (Mixed)"
+                    else -> strain.displayName
+                }
+                val effText = if (!customMixEffect.isNullOrBlank()) "${strain.baseEffect} + $customMixEffect" else strain.baseEffect
                 applySchedule1Tooltip(
                     meta = m,
                     title = title,
                     subtitleText = "★ ${rarity.displayName}",
                     subtitleColor = rarity.color,
-                    description = "${rarity.displayName}-quality ${strain.displayName} bud. Pack at a Packaging Station into Baggies or 5x Jars.",
-                    footer = "Effect: ${strain.baseEffect} | Est. Value: ~$${estVal}"
+                    description = "${rarity.displayName}-quality $title bud. Pack at a Packaging Station into Baggies or 5x Jars.",
+                    footer = "Effect: $effText | Est. Value: ~$${estVal}"
                 )
                 m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.BUD.id)
                 m.persistentDataContainer.set(strainKey, PersistentDataType.STRING, strain.id)
@@ -545,6 +599,22 @@ object FarmingItems {
                 Material.BREWING_STAND, 1402, "Mixing Station", TextColor.color(0xC87DFF),
                 "Mixes harvested buds with Gas-Mart ingredients to create higher-value batches (+50%)."
             )
+            CustomItemKind.MACHINE_CHEMISTRY -> MachineSpec(
+                Material.BREWING_STAND, 1410, "Chemistry Station", TextColor.color(0x58C4F6),
+                "Combines Pseudo + Acid + Phosphorus into Liquid Crystal batches for the Lab Oven."
+            )
+            CustomItemKind.MACHINE_LAB_OVEN -> MachineSpec(
+                Material.BLAST_FURNACE, 1407, "Lab Oven", TextColor.color(0xFB923C),
+                "Bakes Liquid Crystal batches or Coca Paste Base into finished high-value product."
+            )
+            CustomItemKind.MACHINE_CAULDRON -> MachineSpec(
+                Material.CAULDRON, 1408, "Cauldron", TextColor.color(0x7CD676),
+                "Processes 4x Coca Leaves + 1x Gasoline into refined Coca Paste Base for the Lab Oven."
+            )
+            CustomItemKind.MACHINE_BRICK_PRESS -> MachineSpec(
+                Material.STONECUTTER, 1409, "Brick Press", TextColor.color(0xFACC15),
+                "Compresses 20x Buds, Crystal, or Refined Powder into a sealed high-value 20x Brick!"
+            )
             else -> MachineSpec(
                 Material.CAMPFIRE, 1403, "Drying Rack", TextColor.color(0xFACC15),
                 "Cures raw buds over time inside your property to upgrade their quality by 1 tier."
@@ -644,6 +714,33 @@ object FarmingItems {
                 description = "Standard-quality refined powder processed from botanical coca leaves."
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.POWDER_ROCK.id)
+        }
+    }
+
+    fun createBrick(
+        strain: StrainType?,
+        brickTitle: String,
+        brickCmd: Int,
+        rarity: ProductRarity,
+        amount: Int = 1,
+        mixed: Boolean = false
+    ): ItemStack = ItemStack(Material.BRICK, amount).apply {
+        applyCmd(this, brickCmd)
+        val base = strain?.baseStreetValue ?: 110.0
+        val estVal = kotlin.math.round(base * 20.0 * rarity.valueMultiplier * 1.55 * (if (mixed) 1.5 else 1.0)).toInt()
+        editMeta { m ->
+            applySchedule1Tooltip(
+                meta = m,
+                title = "$brickTitle Brick (20x)",
+                subtitleText = "★ ${rarity.displayName}",
+                subtitleColor = rarity.color,
+                description = "Heavy 20x compressed wholesale brick of ${rarity.displayName.lowercase()}-quality $brickTitle. Sell in bulk or hand to Dealers!",
+                footer = "Wholesale Street Value: ~$${estVal}"
+            )
+            m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.BRICK.id)
+            if (strain != null) m.persistentDataContainer.set(strainKey, PersistentDataType.STRING, strain.id)
+            m.persistentDataContainer.set(rarityKey, PersistentDataType.STRING, rarity.id)
+            if (mixed) m.persistentDataContainer.set(mixedKey, PersistentDataType.BYTE, 1.toByte())
         }
     }
 

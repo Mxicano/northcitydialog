@@ -181,6 +181,18 @@ object PropertyManager : Listener {
 
     fun propertyCount(): Int = definitions.size
     fun instanceCount(): Int = instances.size
+
+    fun resetPlayer(player: Player) {
+        val uuid = player.uniqueId
+        if (activeVisits.containsKey(uuid)) {
+            exitInterior(player, silent = true)
+        }
+        val removed = instances.entries.removeIf { it.value.ownerUuid == uuid }
+        for (inst in instances.values) {
+            inst.trustedGuests.remove(uuid)
+        }
+        if (removed) saveInstances()
+    }
     fun templateIds(): List<String> = templates.keys.sorted()
     fun propertyIds(): List<String> = definitions.keys.sorted()
     fun getProperty(id: String): PropertyDefinition? = definitions[id.lowercase()]

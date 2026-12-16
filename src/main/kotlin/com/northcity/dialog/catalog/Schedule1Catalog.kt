@@ -128,10 +128,10 @@ object Schedule1Catalog {
         CatalogItemDef("pot_sprinkler", "Pot Sprinkler", Schedule1Category.MACHINES, 200.0, Material.DISPENSER, 1404, "pot_sprinkler", "Auto-waters 4 adjacent Grow Pots & Tents", null),
         CatalogItemDef("big_sprinkler", "Big Sprinkler", Schedule1Category.MACHINES, 1000.0, Material.DISPENSER, 1405, "big_sprinkler", "Auto-waters all 8 surrounding pots (3x3)", null),
         CatalogItemDef("soil_pourer", "Soil Pourer", Schedule1Category.MACHINES, 300.0, Material.HOPPER, 1406, "soil_pourer", "Auto-refills adjacent empty Grow Pots", null),
-        CatalogItemDef("brick_press", "Brick Press", Schedule1Category.MACHINES, 800.0, Material.PAPER, 3036, null, "Compresses 20x product units into a Brick", null),
-        CatalogItemDef("chemistry_station", "Chemistry Station", Schedule1Category.MACHINES, 1000.0, Material.PAPER, 3037, null, "Synthesizes liquid precursors (Oscar's Store)", null),
-        CatalogItemDef("lab_oven", "Lab Oven", Schedule1Category.MACHINES, 1000.0, Material.PAPER, 3038, null, "Bakes liquid batches into solid crystals", null),
-        CatalogItemDef("cauldron", "Cauldron", Schedule1Category.MACHINES, 3000.0, Material.PAPER, 3039, null, "Processes coca leaves into refined base", null),
+        CatalogItemDef("brick_press", "Brick Press", Schedule1Category.MACHINES, 800.0, Material.STONECUTTER, 1409, "machine_brick_press", "Compresses 20x product units into a Brick", null),
+        CatalogItemDef("chemistry_station", "Chemistry Station", Schedule1Category.MACHINES, 1000.0, Material.BREWING_STAND, 1410, "machine_chemistry", "Synthesizes liquid precursors (Oscar's Store)", null),
+        CatalogItemDef("lab_oven", "Lab Oven", Schedule1Category.MACHINES, 1000.0, Material.BLAST_FURNACE, 1407, "machine_lab_oven", "Bakes liquid batches into solid crystals", null),
+        CatalogItemDef("cauldron", "Cauldron", Schedule1Category.MACHINES, 3000.0, Material.CAULDRON, 1408, "machine_cauldron", "Processes coca leaves into refined base", null),
         CatalogItemDef("m1911", "M1911", Schedule1Category.WEAPONS_TOOLS, 2500.0, Material.CROSSBOW, 1701, null, "Standard Police & Street semi-auto pistol", null),
         CatalogItemDef("m1911_magazine", "M1911 Magazine", Schedule1Category.WEAPONS_TOOLS, 20.0, Material.IRON_NUGGET, 1702, null, "7-round magazine for M1911 pistol", null),
         CatalogItemDef("revolver", "Revolver", Schedule1Category.WEAPONS_TOOLS, 1000.0, Material.CROSSBOW, 1708, null, "Six-shot heavy revolver (Stan's Shop)", null),
@@ -273,6 +273,10 @@ object Schedule1Catalog {
             "machine_packaging" -> FarmingItems.createMachineItem(CustomItemKind.MACHINE_PACKAGING, clampedAmt)
             "machine_mixing" -> FarmingItems.createMachineItem(CustomItemKind.MACHINE_MIXING, clampedAmt)
             "machine_drying" -> FarmingItems.createMachineItem(CustomItemKind.MACHINE_DRYING, clampedAmt)
+            "machine_chemistry" -> FarmingItems.createMachineItem(CustomItemKind.MACHINE_CHEMISTRY, clampedAmt)
+            "machine_lab_oven" -> FarmingItems.createMachineItem(CustomItemKind.MACHINE_LAB_OVEN, clampedAmt)
+            "machine_cauldron" -> FarmingItems.createMachineItem(CustomItemKind.MACHINE_CAULDRON, clampedAmt)
+            "machine_brick_press" -> FarmingItems.createMachineItem(CustomItemKind.MACHINE_BRICK_PRESS, clampedAmt)
             "pot_sprinkler" -> FarmingItems.createPotSprinkler(clampedAmt)
             "big_sprinkler" -> FarmingItems.createBigSprinkler(clampedAmt)
             "soil_pourer" -> FarmingItems.createSoilPourer(clampedAmt)

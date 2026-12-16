@@ -1,5 +1,6 @@
 package com.northcity.dialog.furniture
 
+import com.northcity.dialog.util.SafeStorage
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.sound.Sound
 import net.kyori.adventure.text.Component
@@ -126,6 +127,7 @@ object PlantFurnitureManager : Listener {
     }
 
     fun count(): Int = placed.size
+    fun hasPlantAt(worldName: String, x: Int, y: Int, z: Int): Boolean = placed.containsKey(keyOf(worldName, x, y, z))
 
     @Suppress("DEPRECATION")
     fun createItem(type: PlantDecoType, amount: Int = 1): ItemStack = ItemStack(Material.FLOWER_POT, amount).apply {
@@ -235,7 +237,7 @@ object PlantFurnitureManager : Listener {
         val disp = loc.world.spawn(spawnLoc, ItemDisplay::class.java) { idisp ->
             idisp.setItemStack(stack)
             idisp.itemDisplayTransform = ItemDisplay.ItemDisplayTransform.NONE
-            idisp.isPersistent = false
+            SafeStorage.tagManagedDisplay(idisp)
             idisp.transformation = Transformation(
                 Vector3f(0f, 0f, 0f),
                 AxisAngle4f(Math.toRadians(rec.yaw.toDouble()).toFloat(), 0f, 1f, 0f),
@@ -255,8 +257,7 @@ object PlantFurnitureManager : Listener {
 
     private fun loadAll() {
         placed.clear()
-        if (!saveFile.exists()) return
-        val yaml = YamlConfiguration.loadConfiguration(saveFile)
+        val yaml = SafeStorage.loadYaml(saveFile)
         val sec = yaml.getConfigurationSection("plants") ?: return
         for (k in sec.getKeys(false)) {
             val s = sec.getConfigurationSection(k) ?: continue
@@ -283,6 +284,6 @@ object PlantFurnitureManager : Listener {
             yaml.set("$p.z", rec.z)
             yaml.set("$p.yaw", rec.yaw.toDouble())
         }
-        runCatching { yaml.save(saveFile) }
+        SafeStorage.saveYamlAsync(saveFile, yaml)
     }
 }

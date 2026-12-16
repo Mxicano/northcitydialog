@@ -256,6 +256,10 @@ object StealManager : Listener {
     // Both Citizens AND Police Officers are stealable full NPCs!
     fun isStealableNpc(entity: LivingEntity): Boolean {
         if (entity is Player || entity.isDead) return false
+        if (com.northcity.dialog.shop.ShopManager.isShopNpc(entity)) return false
+        if (com.northcity.dialog.sales.DealerManager.isDealerNpc(entity)) return false
+        if (com.northcity.dialog.phone.SupplierManager.isMeetupSupplierNpc(entity)) return false
+        if (com.northcity.dialog.phone.CustomerOrderManager.isOrderNpc(entity)) return false
         if (entity.persistentDataContainer.has(stealableKey, PersistentDataType.BYTE)) return true
         if (PoliceWantedManager.isCop(entity)) return true
         if (entity.hasMetadata("NPC")) return true
@@ -431,7 +435,7 @@ object StealManager : Listener {
         player.openInventory(inv)
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     fun onInteractNpc(event: PlayerInteractEntityEvent) {
         if (event.hand != EquipmentSlot.HAND) return
         if (!DialogConfig.steal.enabled) return

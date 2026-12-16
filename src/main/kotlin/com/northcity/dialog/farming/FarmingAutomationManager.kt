@@ -1,6 +1,7 @@
 package com.northcity.dialog.farming
 
 import com.northcity.dialog.config.DialogConfig
+import com.northcity.dialog.util.SafeStorage
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.sound.Sound
 import net.kyori.adventure.text.Component
@@ -114,6 +115,7 @@ object FarmingAutomationManager : Listener {
     }
 
     fun count(): Int = units.size
+    fun hasUnitAt(worldName: String, x: Int, y: Int, z: Int): Boolean = units.containsKey(keyOf(worldName, x, y, z))
 
     private fun keyOf(w: String, x: Int, y: Int, z: Int): String = "$w:$x:$y:$z"
 
@@ -335,7 +337,7 @@ object FarmingAutomationManager : Listener {
         }
 
         val disp = loc.world.spawn(loc.clone().add(0.5, 1.35, 0.5), TextDisplay::class.java) { td ->
-            td.isPersistent = false
+            SafeStorage.tagManagedDisplay(td)
             td.billboard = Display.Billboard.CENTER
             td.isShadowed = true
             td.backgroundColor = Color.fromARGB(175, 12, 15, 22)
@@ -362,8 +364,7 @@ object FarmingAutomationManager : Listener {
 
     private fun loadAll() {
         units.clear()
-        if (!saveFile.exists()) return
-        val yaml = YamlConfiguration.loadConfiguration(saveFile)
+        val yaml = SafeStorage.loadYaml(saveFile)
         val sec = yaml.getConfigurationSection("units") ?: return
         for (k in sec.getKeys(false)) {
             val s = sec.getConfigurationSection(k) ?: continue
@@ -397,6 +398,6 @@ object FarmingAutomationManager : Listener {
             yaml.set("$p.soil-type", u.storedSoilType?.id)
             yaml.set("$p.soil-count", u.storedSoilCount)
         }
-        runCatching { yaml.save(saveFile) }
+        SafeStorage.saveYamlAsync(saveFile, yaml)
     }
 }

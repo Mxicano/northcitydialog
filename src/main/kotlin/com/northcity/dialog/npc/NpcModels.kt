@@ -52,6 +52,7 @@ data class NpcProfile(
     val jobId: String,
     val story: String,
     val dialogueId: String?,
+    val shopId: String?,
     val homeNodeId: String,
     val personality: NpcPersonality,
     val schedule: List<ScheduleSlot>

@@ -1,5 +1,6 @@
 package com.northcity.dialog.render
 
+import com.northcity.dialog.compat.PlatformHooks
 import com.northcity.dialog.config.DialogConfig
 import com.northcity.dialog.quest.ObjectiveManager
 import net.kyori.adventure.key.Key
@@ -41,7 +42,7 @@ object ObjectiveHudRenderer {
         builder.append(drawAt(boxX, FRAME_WIDTH + 1, frameComp))
 
         val titleChars = FontMetrics.truncateStyled(
-            FontMetrics.parseStyled(quest.title, defaultColor = TITLE_COLOR, defaultBold = true),
+            FontMetrics.parseStyled(PlatformHooks.resolvePlaceholders(player, quest.title), defaultColor = TITLE_COLOR, defaultBold = true),
             maxWidthPx = 116
         )
         if (titleChars.isNotEmpty()) {
@@ -52,7 +53,7 @@ object ObjectiveHudRenderer {
             val obj = quest.objectives[i]
             val col = if (obj.completed) DONE_OBJ_COLOR else ACTIVE_OBJ_COLOR
             val lineChars = FontMetrics.truncateStyled(
-                FontMetrics.parseStyled(obj.displayLine(), defaultColor = col),
+                FontMetrics.parseStyled(PlatformHooks.resolvePlaceholders(player, obj.displayLine()), defaultColor = col),
                 maxWidthPx = 128
             )
             if (lineChars.isNotEmpty()) {

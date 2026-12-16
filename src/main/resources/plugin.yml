@@ -1,24 +1,45 @@
 name: NorthCityDialog
-version: 2.9.0
+version: 4.2.0
 main: com.northcity.dialog.NorthCityDialogPlugin
 api-version: '1.21'
 author: NorthCity
-description: North City Schedule 1 Suite — Dialogues, NPC Jobs & Loot Whitelists, Quests HUD, Farming & Strains, Property Machines, Instanced Properties & Police Phases
+description: North City Schedule 1 Suite — Smartphone & Apps, Map GPS, Products & Mix Recipes, Orders & 4 Day Periods, Stashes & Suppliers, Dealers, Shops, Farming, Properties, WorldGuard & PAPI
+libraries:
+  - org.xerial:sqlite-jdbc:3.47.1.0
+  - com.mysql:mysql-connector-j:9.1.0
 softdepend:
   - Vault
   - PlaceholderAPI
+  - WorldGuard
   - Typewriter
   - Citizens
   - floodgate
 commands:
   ncdialog:
-    description: Manage North City dialogues, jobs, quests, farming, machines, properties, NPCs, police, and HUD
-    usage: /ncdialog <test|start|say|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>
+    description: Manage North City systems, phone, map, stashes, meetups, suppliers, dealers, shops, quests, farming, NPCs, police, and HUD
+    usage: /ncdialog <test|start|say|rank|atm|bank|cinematic|reset|intro|db|customer|phone|map|stash|meetup|supplier|dealer|shop|eco|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>
     aliases:
       - northcitydialog
       - ncd
     permission: northcity.dialog.admin
+  phone:
+    description: Open your North City Smartphone (Bind to P with a client keybind mod, or right-click Smartphone)
+    usage: /phone [give]
+    aliases:
+      - ncphone
+      - mobile
+    permission: northcity.phone.use
+  map:
+    description: Open the North City GPS Map App (Bind to M with a client keybind mod, or /map item for handheld GPS map)
+    usage: /map [aerial|list|item|clear]
+    aliases:
+      - ncmap
+      - gps
+    permission: northcity.phone.use
 permissions:
   northcity.dialog.admin:
-    description: Allows managing North City systems and testing commands
+    description: Allows managing North City systems and admin commands
     default: op
+  northcity.phone.use:
+    description: Allows players to open the North City Smartphone and GPS Map
+    default: true

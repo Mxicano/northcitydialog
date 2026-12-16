@@ -51,13 +51,8 @@ object MoneyHudRenderer {
 
         if (cfg.bankEnabled) {
             bankBoxX = currentX
-            val bankText = MoneyHook.getFormattedBalance(
-                player = player,
-                placeholder = cfg.bankPlaceholder,
-                useVaultFallback = cfg.bankUseVaultFallback,
-                currencySymbol = cfg.currencySymbol,
-                compact = cfg.compactFormat
-            )
+            val bankNum = com.northcity.dialog.economy.BankManager.getBankBalance(player.uniqueId)
+            val bankText = MoneyHook.formatCurrency(bankNum, cfg.currencySymbol, cfg.compactFormat)
             builder.append(drawMoneyBox(currentX, BANK_BOX_GLYPH, bankText, BANK_TEXT_COLOR))
         }
 

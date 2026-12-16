@@ -51,7 +51,7 @@ object MoneyEffectManager {
             MoneyHook.resolveNumericBalance(player, cfg.cashPlaceholder, cfg.cashUseVaultFallback)
         } else 0.0
         val bank = if (cfg.bankEnabled) {
-            MoneyHook.resolveNumericBalance(player, cfg.bankPlaceholder, cfg.bankUseVaultFallback)
+            com.northcity.dialog.economy.BankManager.getBankBalance(player.uniqueId)
         } else 0.0
         snapshots[player.uniqueId] = BalanceSnapshot(cash, bank)
     }
@@ -165,7 +165,7 @@ object MoneyEffectManager {
                     MoneyHook.resolveNumericBalance(player, cfg.cashPlaceholder, cfg.cashUseVaultFallback)
                 } else 0.0
                 val bankNow = if (cfg.bankEnabled) {
-                    MoneyHook.resolveNumericBalance(player, cfg.bankPlaceholder, cfg.bankUseVaultFallback)
+                    com.northcity.dialog.economy.BankManager.getBankBalance(uuid)
                 } else 0.0
 
                 if (snap == null) {

@@ -73,6 +73,56 @@ data class NpcLifeConfig(
     val walkSpeedPerTick: Double = 0.22
 )
 
+data class EconomyConfig(
+    val atmWeeklyDepositLimit: Double = 10_000.0,
+    val startingCashOnReset: Double = 0.0,
+    val enforceItemRanks: Boolean = true,
+    val supplierRequireZeroDebt: Boolean = false,
+    val autoTriggerIntroOnJoin: Boolean = true,
+    val introRejoinDelayTicks: Long = 40L,
+    val onResetCommands: List<String> = listOf("typewriter trigger %player_name% first_join_intro")
+)
+
+data class DatabaseConfig(
+    val type: String = "sqlite", // sqlite | mysql | yaml
+    val sqliteFile: String = "northcity_data.db",
+    val host: String = "127.0.0.1",
+    val port: Int = 3306,
+    val database: String = "northcity",
+    val username: String = "root",
+    val password: String = "",
+    val useSsl: Boolean = false,
+    val tablePrefix: String = "nc_"
+)
+
+data class PhoneConfig(
+    val enabled: Boolean = true,
+    val giveOnJoin: Boolean = true,
+    val openOnSneakSwapHand: Boolean = true,
+    val customerOrderIntervalSeconds: Int = 60,
+    val supplierMeetupDurationSeconds: Int = 180,
+    val dealerRequireAssignedCustomers: Boolean = true
+)
+
+data class SalesConfig(
+    val enabled: Boolean = true,
+    val nightBonusMultiplier: Double = 1.20,
+    val policeWitnessRange: Double = 14.0,
+    val greedyRejectPoliceChance: Double = 0.25,
+    val allowFreeDealerHireWithoutVault: Boolean = true,
+    val dealerTickIntervalSeconds: Int = 5,
+    val homelessBegChance: Double = 0.15,
+    val homelessBegCooldownMinutes: Int = 15
+)
+
+data class ShopsConfig(
+    val enabled: Boolean = true,
+    val allowFreeIfNoVault: Boolean = true,
+    val maxBulkBuy: Int = 10,
+    val openSound: String = "minecraft:block.barrel.open",
+    val buySound: String = "minecraft:entity.experience_orb.pickup"
+)
+
 data class PropertiesConfig(
     val enabled: Boolean = true,
     val worldName: String = "northcity_interiors",
@@ -85,7 +135,7 @@ data class PropertiesConfig(
 
 data class ObjectivesHudConfig(
     val enabled: Boolean = true,
-    val offsetX: Int = -205,
+    val offsetX: Int = -470,
     val hideDuringDialogue: Boolean = false
 )
 
@@ -138,6 +188,26 @@ object DialogConfig {
 
     @Volatile
     var npcLife: NpcLifeConfig = NpcLifeConfig()
+        private set
+
+    @Volatile
+    var economy: EconomyConfig = EconomyConfig()
+        private set
+
+    @Volatile
+    var database: DatabaseConfig = DatabaseConfig()
+        private set
+
+    @Volatile
+    var phone: PhoneConfig = PhoneConfig()
+        private set
+
+    @Volatile
+    var sales: SalesConfig = SalesConfig()
+        private set
+
+    @Volatile
+    var shops: ShopsConfig = ShopsConfig()
         private set
 
     @Volatile
@@ -264,6 +334,58 @@ object DialogConfig {
             walkSpeedPerTick = yaml.getDouble("npc-life.walk-speed-per-tick", 0.22).coerceIn(0.08, 0.5)
         )
 
+        economy = EconomyConfig(
+            atmWeeklyDepositLimit = yaml.getDouble("economy.atm-weekly-deposit-limit", 10_000.0).coerceAtLeast(100.0),
+            startingCashOnReset = yaml.getDouble("economy.starting-cash-on-reset", 0.0).coerceAtLeast(0.0),
+            enforceItemRanks = yaml.getBoolean("economy.enforce-item-ranks", true),
+            supplierRequireZeroDebt = yaml.getBoolean("economy.supplier-require-zero-debt", false),
+            autoTriggerIntroOnJoin = yaml.getBoolean("economy.auto-trigger-intro-on-join", true),
+            introRejoinDelayTicks = yaml.getLong("economy.intro-rejoin-delay-ticks", 40L).coerceIn(10L, 200L),
+            onResetCommands = yaml.getStringList("economy.on-reset-commands").ifEmpty {
+                listOf("typewriter trigger %player_name% first_join_intro")
+            }
+        )
+
+        database = DatabaseConfig(
+            type = (yaml.getString("database.type") ?: "sqlite").trim().lowercase(),
+            sqliteFile = yaml.getString("database.sqlite-file") ?: "northcity_data.db",
+            host = yaml.getString("database.host") ?: "127.0.0.1",
+            port = yaml.getInt("database.port", 3306).coerceIn(1, 65535),
+            database = yaml.getString("database.database") ?: "northcity",
+            username = yaml.getString("database.username") ?: "root",
+            password = yaml.getString("database.password") ?: "",
+            useSsl = yaml.getBoolean("database.use-ssl", false),
+            tablePrefix = (yaml.getString("database.table-prefix") ?: "nc_").replace(Regex("[^a-zA-Z0-9_]"), "")
+        )
+
+        phone = PhoneConfig(
+            enabled = yaml.getBoolean("phone.enabled", true),
+            giveOnJoin = yaml.getBoolean("phone.give-on-join", true),
+            openOnSneakSwapHand = yaml.getBoolean("phone.open-on-sneak-swap-hand", true),
+            customerOrderIntervalSeconds = yaml.getInt("phone.customer-order-interval-seconds", 60).coerceIn(15, 600),
+            supplierMeetupDurationSeconds = yaml.getInt("phone.supplier-meetup-duration-seconds", 180).coerceIn(30, 900),
+            dealerRequireAssignedCustomers = yaml.getBoolean("phone.dealer-require-assigned-customers", true)
+        )
+
+        sales = SalesConfig(
+            enabled = yaml.getBoolean("sales.enabled", true),
+            nightBonusMultiplier = yaml.getDouble("sales.night-bonus-multiplier", 1.20).coerceIn(1.0, 2.5),
+            policeWitnessRange = yaml.getDouble("sales.police-witness-range", 14.0).coerceIn(0.0, 48.0),
+            greedyRejectPoliceChance = yaml.getDouble("sales.greedy-reject-police-chance", 0.25).coerceIn(0.0, 1.0),
+            allowFreeDealerHireWithoutVault = yaml.getBoolean("sales.allow-free-dealer-hire-without-vault", true),
+            dealerTickIntervalSeconds = yaml.getInt("sales.dealer-tick-interval-seconds", 5).coerceIn(1, 60),
+            homelessBegChance = yaml.getDouble("sales.homeless-beg-chance", 0.15).coerceIn(0.01, 1.0),
+            homelessBegCooldownMinutes = yaml.getInt("sales.homeless-beg-cooldown-minutes", 15).coerceIn(1, 180)
+        )
+
+        shops = ShopsConfig(
+            enabled = yaml.getBoolean("shops.enabled", true),
+            allowFreeIfNoVault = yaml.getBoolean("shops.allow-free-if-no-vault", true),
+            maxBulkBuy = yaml.getInt("shops.max-bulk-buy", 10).coerceIn(1, 64),
+            openSound = yaml.getString("shops.open-sound") ?: "minecraft:block.barrel.open",
+            buySound = yaml.getString("shops.buy-sound") ?: "minecraft:entity.experience_orb.pickup"
+        )
+
         properties = PropertiesConfig(
             enabled = yaml.getBoolean("properties.enabled", true),
             worldName = yaml.getString("properties.world-name") ?: "northcity_interiors",
@@ -276,7 +398,7 @@ object DialogConfig {
 
         objectivesHud = ObjectivesHudConfig(
             enabled = yaml.getBoolean("objectives-hud.enabled", true),
-            offsetX = yaml.getInt("objectives-hud.offset-x", -205),
+            offsetX = yaml.getInt("objectives-hud.offset-x", -470),
             hideDuringDialogue = yaml.getBoolean("objectives-hud.hide-during-dialogue", false)
         )
 
@@ -333,6 +455,17 @@ object DialogConfig {
     fun themeForSpeaker(speakerName: String): DialogTheme =
         npcOverrides[normalizeKey(speakerName)] ?: baseTheme
 
+    fun setObjectivesOffsetX(plugin: Plugin, newOffsetX: Int) {
+        val clamped = newOffsetX.coerceIn(-900, 400)
+        objectivesHud = objectivesHud.copy(offsetX = clamped)
+        val file = File(plugin.dataFolder, "config.yml")
+        if (file.exists()) {
+            val yaml = YamlConfiguration.loadConfiguration(file)
+            yaml.set("objectives-hud.offset-x", clamped)
+            runCatching { yaml.save(file) }
+        }
+    }
+
     fun overrideCount(): Int = npcOverrides.size
 
     fun parseHex(raw: String?, fallback: Int): TextColor {
@@ -361,7 +494,7 @@ object DialogConfig {
 
     private val DEFAULT_YAML = """
         # ============================================
-        # NorthCityDialog v2.6 Configuration (Paper 1.21.4)
+        # NorthCityDialog v4.2 Configuration (Paper 1.21.4)
         # Reload live in-game via: /ncdialog reload
         # ============================================
         hud:
@@ -372,7 +505,7 @@ object DialogConfig {
         # Schedule 1 Left-Middle Quests / Objectives Frame
         objectives-hud:
           enabled: true
-          offset-x: -205
+          offset-x: -470
           hide-during-dialogue: false
 
         # Schedule 1 Growing System (Grow Pots, Soil First, Water Before/After, Harvest Cutter)
@@ -393,6 +526,67 @@ object DialogConfig {
           packaging-seconds: 6
           mixing-seconds: 12
           drying-seconds: 45
+
+        # Bank, ATMs, Laundering & Player Reset (Typewriter first_join_intro compatibility)
+        economy:
+          atm-weekly-deposit-limit: 10000.0
+          starting-cash-on-reset: 0.0
+          enforce-item-ranks: true
+          # If false, players can order dead drops up to their Supplier Credit Limit; if true, ANY unpaid debt blocks new orders
+          supplier-require-zero-debt: false
+          # If true, brand-new players AND anyone who disconnected mid-intro automatically replay first_join_intro on join!
+          auto-trigger-intro-on-join: true
+          intro-rejoin-delay-ticks: 40
+          on-reset-commands:
+            - "typewriter trigger %player_name% first_join_intro"
+
+        # Database Storage (SQLite default = single fast WAL file; switch to mysql for multi-server networks)
+        database:
+          # Options: sqlite | mysql | yaml
+          type: "sqlite"
+          sqlite-file: "northcity_data.db"
+          host: "127.0.0.1"
+          port: 3306
+          database: "northcity"
+          username: "root"
+          password: ""
+          use-ssl: false
+          table-prefix: "nc_"
+
+        # Smartphone System (Map, Dealers, Messages/Orders, Products, Suppliers & 4 Day Periods)
+        phone:
+          enabled: true
+          give-on-join: true
+          # Vanilla shortcut: Sneak + Press F (Swap Hand) opens Phone; /phone & /map bindable to P & M
+          open-on-sneak-swap-hand: true
+          customer-order-interval-seconds: 60
+          supplier-meetup-duration-seconds: 180
+          # Dealers sell passively to customers assigned via Phone -> Dealers App
+          dealer-require-assigned-customers: true
+
+        # Street Sales (Baggies & Jars -> Citizens) + Hireable Dealers (Benji, Molly, Brad, Jane)
+        sales:
+          enabled: true
+          # +20% Curfew / Night-time bonus between 19:00 and 05:00 in-game
+          night-bonus-multiplier: 1.20
+          # If a Police Officer sees you completing a street deal within this distance -> UNDER ARREST!
+          police-witness-range: 14.0
+          # Chance a citizen calls police if you reject-fail an overpriced deal
+          greedy-reject-police-chance: 0.25
+          allow-free-dealer-hire-without-vault: true
+          dealer-tick-interval-seconds: 5
+          # Chance (0.15 = 15%) a homeless NPC approaches when walking nearby, with 15 real-minute cooldown
+          homeless-beg-chance: 0.15
+          homeless-beg-cooldown-minutes: 15
+
+        # NPC Shops (Dan's Hardware, Gas-Mart, Albert Hoover & Custom shops.yml)
+        shops:
+          enabled: true
+          # If Vault economy plugin is not installed yet, allows free test purchases
+          allow-free-if-no-vault: true
+          max-bulk-buy: 10
+          open-sound: "minecraft:block.barrel.open"
+          buy-sound: "minecraft:entity.experience_orb.pickup"
 
         # Instanced Interior Grid Properties (One City Building -> Private Interior Per Player)
         properties:

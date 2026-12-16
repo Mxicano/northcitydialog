@@ -78,7 +78,7 @@ object StaminaManager : Listener {
                 var st = staminaMap[uuid] ?: 1.0f
                 val isExhausted = exhaustedSet.contains(uuid)
 
-                if (player.isSprinting && !isExhausted) {
+                if (player.isSprinting && !isExhausted && !com.northcity.dialog.gameplay.SkateboardManager.isRiding(uuid)) {
                     st = (st - cfg.staminaDrainPerTick).coerceAtLeast(0.0f)
                     if (st <= 0.005f) {
                         st = 0.0f

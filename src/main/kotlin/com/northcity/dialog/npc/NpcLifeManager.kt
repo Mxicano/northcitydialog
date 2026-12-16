@@ -161,6 +161,11 @@ object NpcLifeManager : Listener {
 
     fun count(): Int = profiles.size
 
+    fun resetPlayerTrust(playerUuid: UUID) {
+        playerTrust.keys.removeIf { it.startsWith("$playerUuid:") }
+        saveTrust()
+    }
+
     fun getTrust(playerUuid: UUID, npcId: String): Int =
         playerTrust["$playerUuid:${npcId.lowercase()}"] ?: 0
 
@@ -318,6 +323,7 @@ object NpcLifeManager : Listener {
         if (lastObservedDay >= 0 && currentDay > lastObservedDay) {
             plugin.logger.info("[NorthCityLife] New in-game day started: Day $currentDay. Resetting daily NPC loops & pockets.")
             StealManager.clearStaleDays(currentDay)
+            com.northcity.dialog.sales.StreetSaleManager.clearStaleDays(currentDay)
         }
         lastObservedDay = currentDay
 
@@ -565,7 +571,7 @@ object NpcLifeManager : Listener {
         }
     }
 
-    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     fun onNpcRightClick(event: PlayerInteractEntityEvent) {
         if (event.hand != EquipmentSlot.HAND) return
         val player = event.player
@@ -575,12 +581,19 @@ object NpcLifeManager : Listener {
         val profile = profiles[pid] ?: return
 
         event.isCancelled = true
+        NpcVoiceManager.speakForJob(player, profile.jobId, profile.name, living.location)
+        if (!profile.shopId.isNullOrBlank() && com.northcity.dialog.shop.ShopManager.openShop(player, profile.shopId)) {
+            return
+        }
+        if (profile.jobId.equals("homeless", ignoreCase = true)) {
+            NpcAmbientAiManager.openHomelessBegDialog(player, living, profile.name)
+            return
+        }
         if (!profile.dialogueId.isNullOrBlank() && DialogueRegistry.get(profile.dialogueId) != null) {
             DialogueRegistry.start(plugin, player, profile.dialogueId)
         } else {
-            val trust = getTrust(player.uniqueId, profile.id)
             val theme = DialogConfig.themeForSpeaker(profile.name)
-            val greeting = "${profile.story} (Traits: ${profile.personality.traits.joinToString(", ")} | Trust: $trust)"
+            val greeting = NpcAmbientAiManager.buildContextualDialogue(player, profile)
             val session = DialogSession(
                 player = player,
                 theme = theme,
@@ -608,6 +621,7 @@ object NpcLifeManager : Listener {
             File(dir, "sewer_rico.yml").writeText(SAMPLE_SEWER_RICO, Charsets.UTF_8)
             File(dir, "officer_marcus.yml").writeText(SAMPLE_OFFICER_MARCUS, Charsets.UTF_8)
             File(dir, "officer_kane.yml").writeText(SAMPLE_OFFICER_KANE, Charsets.UTF_8)
+            File(dir, "homeless_eddie.yml").writeText(SAMPLE_HOMELESS_EDDIE, Charsets.UTF_8)
         }
 
         val files = dir.listFiles { f -> f.isFile && (f.name.endsWith(".yml") || f.name.endsWith(".yaml")) } ?: emptyArray()
@@ -631,6 +645,7 @@ object NpcLifeManager : Listener {
         val jobId = (yaml.getString("job") ?: if (role == NpcRole.COP) "cop" else "citizen").lowercase()
         val story = yaml.getString("story") ?: "North City resident."
         val dialogueId = yaml.getString("dialogue-id")?.takeIf { it.isNotBlank() }
+        val shopId = yaml.getString("shop-id")?.takeIf { it.isNotBlank() }?.lowercase()
         val homeNode = (yaml.getString("home-node") ?: "${id}_home").lowercase()
 
         val pSec = yaml.getConfigurationSection("personality")
@@ -665,7 +680,7 @@ object NpcLifeManager : Listener {
             schedule.add(ScheduleSlot(timeStr, parseClockToTick(timeStr), nodeStr, action, activity))
         }
 
-        return NpcProfile(id, name, role, jobId, story, dialogueId, homeNode, personality, schedule)
+        return NpcProfile(id, name, role, jobId, story, dialogueId, shopId, homeNode, personality, schedule)
     }
 
     private fun loadPersistedState() {
@@ -695,8 +710,7 @@ object NpcLifeManager : Listener {
 
     private fun loadTrust() {
         val f = trustFile ?: return
-        if (!f.exists()) return
-        val yaml = YamlConfiguration.loadConfiguration(f)
+        val yaml = com.northcity.dialog.util.SafeStorage.loadYaml(f, "npc_trust")
         val sec = yaml.getConfigurationSection("trust") ?: return
         for (key in sec.getKeys(false)) {
             playerTrust[key] = sec.getInt(key, 0)
@@ -709,7 +723,7 @@ object NpcLifeManager : Listener {
         for ((key, value) in playerTrust) {
             yaml.set("trust.$key", value)
         }
-        runCatching { yaml.save(f) }
+        com.northcity.dialog.util.SafeStorage.saveYamlAsync(f, yaml, "npc_trust")
     }
 
     // ==========================================================
@@ -808,6 +822,29 @@ object NpcLifeManager : Listener {
             node: "police_hq"
             action: "ENTER_HOME"
             activity: "off_duty"
+    """.trimIndent() + "\n"
+
+    private val SAMPLE_HOMELESS_EDDIE = """
+        id: "homeless_eddie"
+        name: "Old Eddie"
+        role: "CITIZEN"
+        job: "homeless"
+        story: "Lives near the downtown overpass and knows every secret alley and stash spot."
+        dialogue-id: ""
+        home-node: "town_square"
+        personality:
+          traits: ["humble", "observant", "streetwise"]
+          speech-style: "casual"
+          trust-level: 5
+        schedule:
+          - from: 0
+            to: 12000
+            node: "town_square"
+            action: "Panhandling on the Avenue"
+          - from: 12000
+            to: 24000
+            node: "town_square"
+            action: "Resting Near the Overpass"
     """.trimIndent() + "\n"
 
     private val SAMPLE_OFFICER_KANE = """

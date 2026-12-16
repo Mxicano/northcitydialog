@@ -330,5 +330,35 @@ object JobRegistry {
                 difficulty: EPIC
                 weight: 8
                 give-command: "ncdialog farm give %player_name% seed_granddaddy_purple 1"
+
+          # Homeless / Street Beggar: Asks nearby players for $1-$15; minimal pocket items
+          homeless:
+            display-name: "Homeless"
+            only-police-gear: false
+            min-items: 1
+            max-items: 2
+            loot-whitelist:
+              spare_coins:
+                name: "Spare Coins ($4)"
+                material: PAPER
+                difficulty: COMMON
+                cash-value: 4
+                weight: 40
+              empty_bottle:
+                name: "Empty Glass Bottle"
+                material: GLASS_BOTTLE
+                difficulty: COMMON
+                weight: 30
+              old_lighter:
+                name: "Old Pocket Lighter"
+                material: FLINT_AND_STEEL
+                difficulty: COMMON
+                weight: 20
+              crumpled_bills:
+                name: "Crumpled Dollar Bills ($12)"
+                material: PAPER
+                difficulty: UNCOMMON
+                cash-value: 10
+                weight: 10
     """.trimIndent() + "\n"
 }

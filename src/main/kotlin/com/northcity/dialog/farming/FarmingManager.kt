@@ -1,6 +1,7 @@
 package com.northcity.dialog.farming
 
 import com.northcity.dialog.config.DialogConfig
+import com.northcity.dialog.util.SafeStorage
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.sound.Sound
 import net.kyori.adventure.text.Component
@@ -503,6 +504,7 @@ object FarmingManager : Listener {
             )
         }
 
+        com.northcity.dialog.progression.RankManager.addXp(player, 15, "Harvested ${strain.displayName}")
         val soilNote = if (pot.soilUsesRemaining > 0) " (${pot.soilType!!.displayName}: ${pot.soilUsesRemaining} use(s) left!)" else " (Soil depleted)"
         player.sendMessage(
             Component.text("[Harvest] ", TextColor.color(0x5BFF82), TextDecoration.BOLD)
@@ -630,7 +632,7 @@ object FarmingManager : Listener {
         return spawnLoc.world.spawn(spawnLoc, ItemDisplay::class.java) { idisp ->
             idisp.setItemStack(stack)
             idisp.itemDisplayTransform = ItemDisplay.ItemDisplayTransform.NONE
-            idisp.isPersistent = false
+            SafeStorage.tagManagedDisplay(idisp)
             idisp.transformation = Transformation(
                 Vector3f(0f, 0f, 0f),
                 AxisAngle4f(Math.toRadians(yaw.toDouble()).toFloat(), 0f, 1f, 0f),
@@ -692,8 +694,8 @@ object FarmingManager : Listener {
             } else {
                 existing?.let { runCatching { it.display.remove() } }
                 val disp = holoLoc.world.spawn(holoLoc, TextDisplay::class.java) { td ->
+                    SafeStorage.tagManagedDisplay(td)
                     td.isVisibleByDefault = false
-                    td.isPersistent = false
                     td.billboard = Display.Billboard.CENTER
                     td.isShadowed = true
                     td.backgroundColor = Color.fromARGB(180, 12, 15, 22)
@@ -835,8 +837,7 @@ object FarmingManager : Listener {
 
     private fun loadPots() {
         pots.clear()
-        if (!saveFile.exists()) return
-        val yaml = YamlConfiguration.loadConfiguration(saveFile)
+        val yaml = SafeStorage.loadYaml(saveFile)
         val sec = yaml.getConfigurationSection("pots") ?: return
         for (k in sec.getKeys(false)) {
             val s = sec.getConfigurationSection(k) ?: continue
@@ -893,6 +894,6 @@ object FarmingManager : Listener {
             yaml.set("$p.progress", pot.growthProgress)
             yaml.set("$p.last-updated-ms", pot.lastUpdatedMs)
         }
-        runCatching { yaml.save(saveFile) }
+        SafeStorage.saveYamlAsync(saveFile, yaml)
     }
 }
