@@ -129,4 +129,35 @@ object MoneyHook {
         }
         return "$formatted$suffix"
     }
+
+    fun deposit(player: Player, amount: Double): Boolean {
+        if (amount <= 0.0) return false
+        val provider = resolveVaultProvider() ?: return false
+        return runCatching {
+            val m = provider.javaClass.getMethod("depositPlayer", OfflinePlayer::class.java, Double::class.javaPrimitiveType)
+            m.invoke(provider, player, amount)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun hasEnough(player: Player, amount: Double): Boolean {
+        if (amount <= 0.0) return true
+        val provider = resolveVaultProvider() ?: return false
+        return runCatching {
+            val m = provider.javaClass.getMethod("getBalance", OfflinePlayer::class.java)
+            val bal = (m.invoke(provider, player) as? Number)?.toDouble() ?: 0.0
+            bal + 0.0001 >= amount
+        }.getOrDefault(false)
+    }
+
+    fun withdraw(player: Player, amount: Double): Boolean {
+        if (amount <= 0.0) return true
+        val provider = resolveVaultProvider() ?: return false
+        if (!hasEnough(player, amount)) return false
+        return runCatching {
+            val m = provider.javaClass.getMethod("withdrawPlayer", OfflinePlayer::class.java, Double::class.javaPrimitiveType)
+            m.invoke(provider, player, amount)
+            true
+        }.getOrDefault(false)
+    }
 }

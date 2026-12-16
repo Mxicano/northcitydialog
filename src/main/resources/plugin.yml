@@ -1,23 +1,24 @@
 name: NorthCityDialog
-version: 1.3.0
+version: 2.7.0
 main: com.northcity.dialog.NorthCityDialogPlugin
 api-version: '1.21'
 author: NorthCity
-description: Urban Metro Noir RPG dialogue HUD + Schedule 1 Vault Money HUD for North City
+description: North City Schedule 1 Suite — Dialogues, NPC Jobs & Loot Whitelists, Quests HUD, Farming & Strains, Property Machines, Instanced Properties & Police Phases
 softdepend:
   - Vault
   - PlaceholderAPI
   - Typewriter
+  - Citizens
   - floodgate
 commands:
   ncdialog:
-    description: Open, test, reload, and manage North City RPG dialogues & HUD
-    usage: /ncdialog <test|start|say|close|moneyfx|list|reload|status>
+    description: Manage North City dialogues, jobs, quests, farming, machines, properties, NPCs, police, and HUD
+    usage: /ncdialog <test|start|say|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>
     aliases:
       - northcitydialog
       - ncd
     permission: northcity.dialog.admin
 permissions:
   northcity.dialog.admin:
-    description: Allows managing and triggering North City dialogues and HUD
+    description: Allows managing North City systems and testing commands
     default: op

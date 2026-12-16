@@ -77,6 +77,34 @@ object MoneyEffectManager {
      * Triggers a rising & fading Schedule 1 delta popup (+$300 / -$50) over Cash or Bank.
      * Can be triggered automatically by Vault polling OR manually via /ncdialog moneyfx.
      */
+    fun withdrawCashWithEffect(player: Player, amount: Double): Boolean {
+        if (amount <= 0.0) return true
+        val ok = MoneyHook.withdraw(player, amount)
+        if (!ok) return false
+        val snap = snapshots[player.uniqueId]
+        if (snap != null) {
+            snap.lastCash = (snap.lastCash - amount).coerceAtLeast(0.0)
+        } else {
+            seedPlayer(player)
+        }
+        triggerEffect(player, MoneySlot.CASH, -amount)
+        return true
+    }
+
+    fun depositCashWithEffect(player: Player, amount: Double) {
+        if (amount <= 0.0) return
+        val deposited = MoneyHook.deposit(player, amount)
+        if (deposited) {
+            val snap = snapshots[player.uniqueId]
+            if (snap != null) {
+                snap.lastCash += amount
+            } else {
+                seedPlayer(player)
+            }
+        }
+        triggerEffect(player, MoneySlot.CASH, amount)
+    }
+
     fun triggerEffect(player: Player, slot: MoneySlot, delta: Double) {
         val cfg = DialogConfig.moneyHud
         if (!cfg.enabled || !cfg.effectsEnabled) return

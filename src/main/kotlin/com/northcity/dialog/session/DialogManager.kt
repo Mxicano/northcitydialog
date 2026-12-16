@@ -55,6 +55,7 @@ object DialogManager : Listener {
             val dirtyMoneyPlayers = MoneyEffectManager.tickAndPoll()
             for (uuid in dirtyMoneyPlayers) {
                 val player = Bukkit.getPlayer(uuid) ?: continue
+                if (com.northcity.dialog.steal.StealManager.isStealing(uuid)) continue
                 val activeSession = sessions[uuid]
                 if (activeSession != null) {
                     activeSession.forceRefresh()
@@ -77,7 +78,7 @@ object DialogManager : Listener {
         if (!cfg.enabled) return
         for (player in Bukkit.getOnlinePlayers()) {
             if (player.uniqueId in skipUuids) continue
-            if (sessions.containsKey(player.uniqueId)) continue
+            if (sessions.containsKey(player.uniqueId) || com.northcity.dialog.steal.StealManager.isStealing(player.uniqueId)) continue
             if (isBedrockSkipped(player)) continue
             player.sendActionBar(MoneyHudRenderer.composeFor(player))
         }

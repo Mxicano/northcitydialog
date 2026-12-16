@@ -29,6 +29,96 @@ data class MoneyHudConfig(
     val effectSoundVolume: Float = 0.45f
 )
 
+data class PoliceGearHookConfig(
+    val pistolDisplayName: String = "Service Pistol",
+    val pistolGiveCommand: String = "",
+    val ammoDisplayName: String = "Pistol Magazine",
+    val ammoGiveCommand: String = ""
+)
+
+data class PoliceConfig(
+    val enabled: Boolean = true,
+    val investigatingSeconds: Int = 30,
+    val underArrestSeconds: Int = 45,
+    val deadOrAliveSeconds: Int = 60,
+    val investigatingMinCops: Int = 1,
+    val investigatingMaxCops: Int = 2,
+    val underArrestCops: Int = 5,
+    val deadOrAliveCops: Int = 10,
+    val autoDispatchBackup: Boolean = true,
+    val copSightRange: Double = 22.0,
+    val taserRange: Double = 7.5,
+    val pistolRange: Double = 18.0,
+    val pistolDamage: Double = 5.0,
+    val taserCooldownTicks: Int = 50,
+    val pistolCooldownTicks: Int = 32,
+    val copCallCountdownSeconds: Double = 5.0,
+    val gearHook: PoliceGearHookConfig = PoliceGearHookConfig()
+)
+
+data class StealConfig(
+    val enabled: Boolean = true,
+    val behindDistance: Double = 2.4,
+    val timeoutTicks: Int = 90,
+    val knifeAttackChance: Double = 0.50,
+    val knifeDamage: Double = 4.0,
+    val knifeChaseSeconds: Int = 18
+)
+
+data class NpcLifeConfig(
+    val enabled: Boolean = true,
+    val respawnDelayMinutes: Int = 20,
+    val copDisarmedInGameDays: Int = 6,
+    val proximitySpawnRadius: Double = 56.0,
+    val walkSpeedPerTick: Double = 0.22
+)
+
+data class PropertiesConfig(
+    val enabled: Boolean = true,
+    val worldName: String = "northcity_interiors",
+    val gridSpacing: Int = 512,
+    val baseY: Int = 64,
+    val blockEntryWhileSpotted: Boolean = true,
+    val allowFreeIfNoVault: Boolean = true,
+    val maxGuestsPerProperty: Int = 5
+)
+
+data class ObjectivesHudConfig(
+    val enabled: Boolean = true,
+    val offsetX: Int = -205,
+    val hideDuringDialogue: Boolean = false
+)
+
+data class FarmingConfig(
+    val enabled: Boolean = true,
+    val onlyInProperties: Boolean = false,
+    val growSpeedMultiplier: Double = 1.0,
+    val growTentSpeedBonus: Double = 1.35,
+    val hologramViewDistance: Double = 4.5,
+    val sprinklerIntervalSeconds: Int = 8,
+    val soilPourerIntervalSeconds: Int = 5
+)
+
+data class MachinesConfig(
+    val enabled: Boolean = true,
+    val onlyInProperties: Boolean = true,
+    val requirePackagingContainers: Boolean = false,
+    val packagingSeconds: Int = 6,
+    val mixingSeconds: Int = 12,
+    val dryingSeconds: Int = 45
+)
+
+data class VitalsConfig(
+    val disableHunger: Boolean = true,
+    val damageVignetteEnabled: Boolean = true,
+    val lowHealthHeartbeat: Boolean = true,
+    val xpBarStaminaEnabled: Boolean = true,
+    val staminaDrainPerTick: Float = 0.0085f,
+    val staminaJumpCost: Float = 0.06f,
+    val staminaRegenWalkPerTick: Float = 0.0065f,
+    val staminaRegenIdlePerTick: Float = 0.012f
+)
+
 object DialogConfig {
     @Volatile
     var baseTheme: DialogTheme = DialogTheme.NORTH_CITY
@@ -36,6 +126,38 @@ object DialogConfig {
 
     @Volatile
     var moneyHud: MoneyHudConfig = MoneyHudConfig()
+        private set
+
+    @Volatile
+    var police: PoliceConfig = PoliceConfig()
+        private set
+
+    @Volatile
+    var steal: StealConfig = StealConfig()
+        private set
+
+    @Volatile
+    var npcLife: NpcLifeConfig = NpcLifeConfig()
+        private set
+
+    @Volatile
+    var properties: PropertiesConfig = PropertiesConfig()
+        private set
+
+    @Volatile
+    var objectivesHud: ObjectivesHudConfig = ObjectivesHudConfig()
+        private set
+
+    @Volatile
+    var farming: FarmingConfig = FarmingConfig()
+        private set
+
+    @Volatile
+    var machines: MachinesConfig = MachinesConfig()
+        private set
+
+    @Volatile
+    var vitals: VitalsConfig = VitalsConfig()
         private set
 
     @Volatile
@@ -98,6 +220,96 @@ object DialogConfig {
             effectSoundVolume = yaml.getDouble("money-hud.effects.sound-volume", 0.45).toFloat().coerceIn(0.0f, 2.0f)
         )
 
+        val invMin = yaml.getInt("police.counts.investigating-min", 1).coerceIn(1, 5)
+        val invMax = yaml.getInt("police.counts.investigating-max", 2).coerceIn(invMin, 6)
+        police = PoliceConfig(
+            enabled = yaml.getBoolean("police.enabled", true),
+            investigatingSeconds = yaml.getInt("police.investigating-seconds", 30).coerceIn(5, 600),
+            underArrestSeconds = yaml.getInt("police.under-arrest-seconds", 45).coerceIn(5, 600),
+            deadOrAliveSeconds = yaml.getInt("police.dead-or-alive-seconds", 60).coerceIn(5, 600),
+            investigatingMinCops = invMin,
+            investigatingMaxCops = invMax,
+            underArrestCops = yaml.getInt("police.counts.under-arrest", 5).coerceIn(1, 20),
+            deadOrAliveCops = yaml.getInt("police.counts.dead-or-alive", 10).coerceIn(1, 25),
+            autoDispatchBackup = yaml.getBoolean("police.auto-dispatch-backup", true),
+            copSightRange = yaml.getDouble("police.cop-sight-range", 22.0).coerceIn(6.0, 64.0),
+            taserRange = yaml.getDouble("police.taser-range", 7.5).coerceIn(3.0, 20.0),
+            pistolRange = yaml.getDouble("police.pistol-range", 18.0).coerceIn(5.0, 40.0),
+            pistolDamage = yaml.getDouble("police.pistol-damage", 5.0).coerceIn(1.0, 20.0),
+            taserCooldownTicks = yaml.getInt("police.taser-cooldown-ticks", 50).coerceIn(15, 200),
+            pistolCooldownTicks = yaml.getInt("police.pistol-cooldown-ticks", 32).coerceIn(10, 200),
+            copCallCountdownSeconds = yaml.getDouble("police.cop-call-countdown-seconds", 5.0).coerceIn(2.0, 20.0),
+            gearHook = PoliceGearHookConfig(
+                pistolDisplayName = yaml.getString("police.pocket-gear.pistol-name") ?: "Service Pistol",
+                pistolGiveCommand = yaml.getString("police.pocket-gear.pistol-give-command") ?: "",
+                ammoDisplayName = yaml.getString("police.pocket-gear.ammo-name") ?: "Pistol Magazine",
+                ammoGiveCommand = yaml.getString("police.pocket-gear.ammo-give-command") ?: ""
+            )
+        )
+
+        steal = StealConfig(
+            enabled = yaml.getBoolean("steal.enabled", true),
+            behindDistance = yaml.getDouble("steal.behind-distance", 2.4).coerceIn(1.5, 4.5),
+            timeoutTicks = yaml.getInt("steal.timeout-ticks", 90).coerceIn(30, 200),
+            knifeAttackChance = yaml.getDouble("steal.knife-attack-chance", 0.50).coerceIn(0.0, 1.0),
+            knifeDamage = yaml.getDouble("steal.knife-damage", 4.0).coerceIn(1.0, 20.0),
+            knifeChaseSeconds = yaml.getInt("steal.knife-chase-seconds", 18).coerceIn(5, 60)
+        )
+
+        npcLife = NpcLifeConfig(
+            enabled = yaml.getBoolean("npc-life.enabled", true),
+            respawnDelayMinutes = yaml.getInt("npc-life.respawn-delay-minutes", 20).coerceIn(1, 240),
+            copDisarmedInGameDays = yaml.getInt("npc-life.cop-disarmed-in-game-days", 6).coerceIn(1, 30),
+            proximitySpawnRadius = yaml.getDouble("npc-life.proximity-spawn-radius", 56.0).coerceIn(16.0, 128.0),
+            walkSpeedPerTick = yaml.getDouble("npc-life.walk-speed-per-tick", 0.22).coerceIn(0.08, 0.5)
+        )
+
+        properties = PropertiesConfig(
+            enabled = yaml.getBoolean("properties.enabled", true),
+            worldName = yaml.getString("properties.world-name") ?: "northcity_interiors",
+            gridSpacing = yaml.getInt("properties.grid-spacing", 512).coerceIn(128, 2048),
+            baseY = yaml.getInt("properties.base-y", 64).coerceIn(16, 200),
+            blockEntryWhileSpotted = yaml.getBoolean("properties.block-entry-while-spotted", true),
+            allowFreeIfNoVault = yaml.getBoolean("properties.allow-free-if-no-vault", true),
+            maxGuestsPerProperty = yaml.getInt("properties.max-guests-per-property", 5).coerceIn(0, 20)
+        )
+
+        objectivesHud = ObjectivesHudConfig(
+            enabled = yaml.getBoolean("objectives-hud.enabled", true),
+            offsetX = yaml.getInt("objectives-hud.offset-x", -205),
+            hideDuringDialogue = yaml.getBoolean("objectives-hud.hide-during-dialogue", false)
+        )
+
+        farming = FarmingConfig(
+            enabled = yaml.getBoolean("farming.enabled", true),
+            onlyInProperties = yaml.getBoolean("farming.only-in-properties", false),
+            growSpeedMultiplier = yaml.getDouble("farming.grow-speed-multiplier", 1.0).coerceIn(0.1, 20.0),
+            growTentSpeedBonus = yaml.getDouble("farming.grow-tent-speed-bonus", 1.35).coerceIn(1.0, 3.0),
+            hologramViewDistance = yaml.getDouble("farming.hologram-view-distance", 4.5).coerceIn(2.0, 10.0),
+            sprinklerIntervalSeconds = yaml.getInt("farming.sprinkler-interval-seconds", 8).coerceIn(2, 120),
+            soilPourerIntervalSeconds = yaml.getInt("farming.soil-pourer-interval-seconds", 5).coerceIn(2, 120)
+        )
+
+        machines = MachinesConfig(
+            enabled = yaml.getBoolean("machines.enabled", true),
+            onlyInProperties = yaml.getBoolean("machines.only-in-properties", true),
+            requirePackagingContainers = yaml.getBoolean("machines.require-packaging-containers", false),
+            packagingSeconds = yaml.getInt("machines.packaging-seconds", 6).coerceIn(2, 300),
+            mixingSeconds = yaml.getInt("machines.mixing-seconds", 12).coerceIn(2, 600),
+            dryingSeconds = yaml.getInt("machines.drying-seconds", 45).coerceIn(5, 1800)
+        )
+
+        vitals = VitalsConfig(
+            disableHunger = yaml.getBoolean("vitals.disable-hunger", true),
+            damageVignetteEnabled = yaml.getBoolean("vitals.damage-vignette-enabled", true),
+            lowHealthHeartbeat = yaml.getBoolean("vitals.low-health-heartbeat", true),
+            xpBarStaminaEnabled = yaml.getBoolean("vitals.xp-bar-stamina-enabled", true),
+            staminaDrainPerTick = yaml.getDouble("vitals.stamina-drain-per-tick", 0.0085).toFloat().coerceIn(0.001f, 0.05f),
+            staminaJumpCost = yaml.getDouble("vitals.stamina-jump-cost", 0.06).toFloat().coerceIn(0.0f, 0.3f),
+            staminaRegenWalkPerTick = yaml.getDouble("vitals.stamina-regen-walk-per-tick", 0.0065).toFloat().coerceIn(0.001f, 0.05f),
+            staminaRegenIdlePerTick = yaml.getDouble("vitals.stamina-regen-idle-per-tick", 0.012).toFloat().coerceIn(0.001f, 0.05f)
+        )
+
         val overrides = mutableMapOf<String, DialogTheme>()
         val section = yaml.getConfigurationSection("npc-overrides")
         if (section != null) {
@@ -149,7 +361,7 @@ object DialogConfig {
 
     private val DEFAULT_YAML = """
         # ============================================
-        # NorthCityDialog Configuration (Paper 1.21.4)
+        # NorthCityDialog v2.6 Configuration (Paper 1.21.4)
         # Reload live in-game via: /ncdialog reload
         # ============================================
         hud:
@@ -157,7 +369,103 @@ object DialogConfig {
           show-portrait: true
           show-controls-hint: true
 
-        # Schedule 1 style Cash & Bank boxes + Rising/Fading Delta FX (+$300 / -$50)
+        # Schedule 1 Left-Middle Quests / Objectives Frame
+        objectives-hud:
+          enabled: true
+          offset-x: -205
+          hide-during-dialogue: false
+
+        # Schedule 1 Growing System (Grow Pots, Soil First, Water Before/After, Harvest Cutter)
+        farming:
+          enabled: true
+          only-in-properties: false
+          grow-speed-multiplier: 1.0
+          grow-tent-speed-bonus: 1.35
+          hologram-view-distance: 4.5
+          sprinkler-interval-seconds: 8
+          soil-pourer-interval-seconds: 5
+
+        # Property Machines (Packaging Station Baggies/5x Jars, Mixing Station, Drying Rack)
+        machines:
+          enabled: true
+          only-in-properties: true
+          require-packaging-containers: false
+          packaging-seconds: 6
+          mixing-seconds: 12
+          drying-seconds: 45
+
+        # Instanced Interior Grid Properties (One City Building -> Private Interior Per Player)
+        properties:
+          enabled: true
+          world-name: "northcity_interiors"
+          # Distance in blocks between separate player interior cells in the void world
+          grid-spacing: 512
+          base-y: 64
+          # Prevents slipping inside a property while police actively have eyes on you ([SPOTTED!])
+          block-entry-while-spotted: true
+          # If Vault is not installed yet, allows testing property purchases for free
+          allow-free-if-no-vault: true
+          max-guests-per-property: 5
+
+        # Schedule 1 NPC Life Cycle, 20m Death Respawn & 6 In-Game Days Cop Disarmament
+        npc-life:
+          enabled: true
+          # Real minutes a killed NPC stays dead before returning to life
+          respawn-delay-minutes: 20
+          # In-game days a killed Police Officer stays WITHOUT their pistol after respawning
+          cop-disarmed-in-game-days: 6
+          # Only materialize physical NPC entities when a player is within this distance (saves TPS)
+          proximity-spawn-radius: 56.0
+          walk-speed-per-tick: 0.22
+
+        # Schedule 1 Police Wanted Phases (Dynamic Officer Counts: 1-2 / 5 / 10)
+        police:
+          enabled: true
+          investigating-seconds: 30
+          under-arrest-seconds: 45
+          dead-or-alive-seconds: 60
+          auto-dispatch-backup: true
+          counts:
+            investigating-min: 1
+            investigating-max: 2
+            under-arrest: 5
+            dead-or-alive: 10
+          cop-sight-range: 22.0
+          taser-range: 7.5
+          pistol-range: 18.0
+          pistol-damage: 5.0
+          taser-cooldown-ticks: 50
+          pistol-cooldown-ticks: 32
+          cop-call-countdown-seconds: 5.0
+          # Future Weapons Plugin Hook for Police Pocket Gear (Pistol + Ammo Magazine)
+          # Leave give-command empty until you install your weapons plugin (e.g. "wm give %player_name% glock19")
+          pocket-gear:
+            pistol-name: "Service Pistol"
+            pistol-give-command: ""
+            ammo-name: "Pistol Magazine"
+            ammo-give-command: ""
+
+        # Clean Schedule 1 Vitals: No Hunger, Red Damage Vignette, XP Bar -> Stamina Bar
+        vitals:
+          disable-hunger: true
+          damage-vignette-enabled: true
+          low-health-heartbeat: true
+          xp-bar-stamina-enabled: true
+          stamina-drain-per-tick: 0.0085
+          stamina-jump-cost: 0.06
+          stamina-regen-walk-per-tick: 0.0065
+          stamina-regen-idle-per-tick: 0.012
+
+        # Stealth Pickpocketing (Shift behind ANY Citizen or Police Officer)
+        steal:
+          enabled: true
+          behind-distance: 2.4
+          timeout-ticks: 90
+          knife-attack-chance: 0.50
+          knife-damage: 4.0
+          knife-chase-seconds: 18
+
+        # Schedule 1 Cash & Bank Boxes + Rising/Fading Delta FX (+$300 / -$50)
         money-hud:
           enabled: true
           offset-x: 94
@@ -174,9 +482,7 @@ object DialogConfig {
             use-vault-fallback: false
           effects:
             enabled: true
-            # How often (in ticks) to check Vault/PlaceholderAPI for balance changes (4 ticks = 0.2s)
             poll-interval-ticks: 4
-            # Animation speed: 2 = fast & snappy (0.8s total), 3 = slightly slower (1.2s total)
             ticks-per-frame: 2
             gain-color: "#5BFF82"
             loss-color: "#FF5E5E"
@@ -214,7 +520,10 @@ object DialogConfig {
         npc-overrides:
           "Officer Marcus":
             show-portrait: true
-            name-color: "#FCC860"
+            name-color: "#56B4FF"
+          "Officer Kane":
+            show-portrait: true
+            name-color: "#56B4FF"
           "Sewer Technician":
             show-portrait: true
             name-color: "#58B8C2"
