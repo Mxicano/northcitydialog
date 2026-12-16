@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,7 +33,7 @@ jobs:
           python3 - <<'EOF'
           import pathlib, zipfile
 
-          jar_path = pathlib.Path("build/libs/NorthCityDialog-2.7.0.jar")
+          jar_path = pathlib.Path("build/libs/NorthCityDialog-2.9.0.jar")
           assert jar_path.exists(), f"Missing JAR at {jar_path}"
           with zipfile.ZipFile(jar_path, "r") as zf:
               names = set(zf.namelist())
@@ -44,4 +47,20 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: NorthCityDialog-Paper-1.21.4-JAR
-          path: build/libs/NorthCityDialog-2.7.0.jar
+          path: build/libs/NorthCityDialog-2.9.0.jar
+
+      - name: Publish JAR to dist branch (Auto-Builder)
+        run: |
+          JAR_FILE=$(ls -1 build/libs/*.jar | head -n 1)
+          JAR_NAME=$(basename "$JAR_FILE")
+          JAR_SIZE=$(stat -c%s "$JAR_FILE")
+          TMP_DIST=$(mktemp -d)
+          cp "$JAR_FILE" "$TMP_DIST/$JAR_NAME"
+          printf '{"filename":"%s","size":%s,"commit":"%s","run_id":"%s"}\n' "$JAR_NAME" "$JAR_SIZE" "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$TMP_DIST/latest.json"
+          cd "$TMP_DIST"
+          git init -b dist
+          git config user.name "NorthCity AutoBuilder"
+          git config user.email "actions@github.com"
+          git add -A
+          git commit -m "Build $JAR_NAME ($GITHUB_SHA)"
+          git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" dist

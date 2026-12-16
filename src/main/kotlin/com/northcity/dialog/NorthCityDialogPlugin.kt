@@ -1,5 +1,7 @@
 package com.northcity.dialog
 
+import com.northcity.dialog.catalog.CatalogMenuManager
+import com.northcity.dialog.catalog.Schedule1Catalog
 import com.northcity.dialog.command.NorthCityCommand
 import com.northcity.dialog.compat.MoneyHook
 import com.northcity.dialog.config.DialogConfig
@@ -39,6 +41,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         FarmingAutomationManager.register(this)
         MachineManager.register(this)
         PlantFurnitureManager.register(this)
+        CatalogMenuManager.register(this)
 
         val cmd = NorthCityCommand(this)
         getCommand("ncdialog")?.let { pluginCmd ->
@@ -47,13 +50,14 @@ class NorthCityDialogPlugin : JavaPlugin() {
         }
 
         logger.info(
-            "NorthCityDialog v2.7.0 enabled! Jobs: ${JobRegistry.count()} | NPCs: ${NpcLifeManager.count()} | " +
+            "NorthCityDialog v2.9.0 enabled! Jobs: ${JobRegistry.count()} | NPCs: ${NpcLifeManager.count()} | " +
                 "Properties: ${PropertyManager.propertyCount()} | Pots: ${FarmingManager.potCount()} | " +
                 "Machines: ${MachineManager.machineCount()} | Vault: ${MoneyHook.isVaultConnected()}"
         )
     }
 
     override fun onDisable() {
+        CatalogMenuManager.shutdown()
         PlantFurnitureManager.shutdown()
         MachineManager.shutdown()
         FarmingAutomationManager.shutdown()

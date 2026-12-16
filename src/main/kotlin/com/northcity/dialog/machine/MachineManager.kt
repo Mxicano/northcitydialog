@@ -249,7 +249,7 @@ object MachineManager : Listener {
         val handKind = FarmingItems.getKind(hand)
 
         if (m.type == MachineType.MIXING && m.waitingForMixer) {
-            if (hand.type in VALID_MIXERS) {
+            if (com.northcity.dialog.catalog.Schedule1Catalog.isMixer(hand) || hand.type in VALID_MIXERS) {
                 consumeAmount(player, hand, 1)
                 m.waitingForMixer = false
                 m.startedAtMs = nowMs
@@ -258,7 +258,7 @@ object MachineManager : Listener {
                 saveMachines()
                 playSound(player, "minecraft:block.brewing_stand.brew", 1.15f)
             } else {
-                player.sendMessage(Component.text("[Mixing Station] Hold a Mixer ingredient (Energy Drink / Sugar / Glowstone / Honey) & right-click!", m.type.accent))
+                player.sendMessage(Component.text("[Mixing Station] Hold any Gas-Mart Mixer (Cuke / Banana / Donut / Energy Drink / Chili / Addy...) & right-click!", m.type.accent))
             }
             return
         }

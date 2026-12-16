@@ -6,7 +6,9 @@ import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.format.TextDecoration
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
+import org.bukkit.inventory.ItemFlag
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.meta.ItemMeta
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 
@@ -71,18 +73,18 @@ enum class StrainType(
     }
 }
 
+// Official Schedule 1 Star Colors (Trash=Red, Poor=Green, Standard=Light Blue, Premium=Purple, Heavenly=Gold)
 enum class ProductRarity(
     val id: String,
     val displayName: String,
-    val arabicTag: String,
     val color: TextColor,
     val valueMultiplier: Double
 ) {
-    TRASH("trash", "Trash", "ضعيف", TextColor.color(0x94A3B8), 0.6),
-    POOR("poor", "Poor", "منخفض", TextColor.color(0xF87171), 0.8),
-    STANDARD("standard", "Standard", "عادي", TextColor.color(0x4ADE80), 1.0),
-    PREMIUM("premium", "Premium", "فاخر", TextColor.color(0x38BDF8), 1.4),
-    HEAVENLY("heavenly", "Heavenly", "فخم", TextColor.color(0xFACC15), 2.0);
+    TRASH("trash", "Trash", TextColor.color(0xEF4444), 0.6),
+    POOR("poor", "Poor", TextColor.color(0x4ADE80), 0.8),
+    STANDARD("standard", "Standard", TextColor.color(0x58C4F6), 1.0),
+    PREMIUM("premium", "Premium", TextColor.color(0xC87DFF), 1.4),
+    HEAVENLY("heavenly", "Heavenly", TextColor.color(0xFACC15), 2.0);
 
     fun shift(steps: Int): ProductRarity {
         val nextOrd = (ordinal + steps).coerceIn(0, entries.lastIndex)
@@ -109,7 +111,7 @@ enum class SoilType(
     val color: TextColor
 ) {
     BASIC("soil_basic", "Soil", 1, 10.0, 1302, TextColor.color(0xA3E635)),
-    LONG_LIFE("soil_long_life", "Long-Life Soil", 2, 30.0, 1306, TextColor.color(0x38BDF8)),
+    LONG_LIFE("soil_long_life", "Long-Life Soil", 2, 30.0, 1306, TextColor.color(0x58C4F6)),
     EXTRA_LONG_LIFE("soil_extra_long_life", "Extra Long-Life Soil", 3, 60.0, 1307, TextColor.color(0xFACC15));
 
     companion object {
@@ -130,7 +132,7 @@ enum class AdditiveType(
 ) {
     FERTILIZER("fertilizer", "Fertilizer", 30.0, 1303, TextColor.color(0x4ADE80)),
     PGR("pgr", "PGR", 30.0, 1308, TextColor.color(0xF472B6)),
-    SPEED_GROW("speed_grow", "Speed Grow", 30.0, 1309, TextColor.color(0x38BDF8));
+    SPEED_GROW("speed_grow", "Speed Grow", 30.0, 1309, TextColor.color(0x58C4F6));
 }
 
 enum class CustomItemKind(val id: String) {
@@ -165,6 +167,9 @@ enum class CustomItemKind(val id: String) {
 }
 
 object FarmingItems {
+    val BODY_COLOR: TextColor = TextColor.color(0xEAECEF)
+    val SUB_COLOR: TextColor = TextColor.color(0xA6ABB6)
+
     lateinit var itemKindKey: NamespacedKey
         private set
     lateinit var strainKey: NamespacedKey
@@ -179,6 +184,56 @@ object FarmingItems {
         strainKey = NamespacedKey(plugin, "nc_strain")
         rarityKey = NamespacedKey(plugin, "nc_rarity")
         mixedKey = NamespacedKey(plugin, "nc_mixed")
+    }
+
+    fun applySchedule1Tooltip(
+        meta: ItemMeta,
+        title: String,
+        subtitleText: String,
+        subtitleColor: TextColor,
+        description: String,
+        footer: String? = null
+    ) {
+        meta.displayName(
+            Component.text(title, NamedTextColor.WHITE, TextDecoration.BOLD)
+                .decoration(TextDecoration.ITALIC, false)
+        )
+        val lore = mutableListOf<Component>()
+        lore.add(Component.text(subtitleText, subtitleColor).decoration(TextDecoration.ITALIC, false))
+        for (line in wrapTooltipText(description, 34)) {
+            lore.add(Component.text(line, BODY_COLOR).decoration(TextDecoration.ITALIC, false))
+        }
+        if (!footer.isNullOrBlank()) {
+            lore.add(Component.text(footer, SUB_COLOR).decoration(TextDecoration.ITALIC, false))
+        }
+        meta.lore(lore)
+        meta.addItemFlags(
+            ItemFlag.HIDE_ATTRIBUTES,
+            ItemFlag.HIDE_ADDITIONAL_TOOLTIP,
+            ItemFlag.HIDE_UNBREAKABLE
+        )
+    }
+
+    fun wrapTooltipText(text: String, maxChars: Int = 34): List<String> {
+        val result = mutableListOf<String>()
+        for (paragraph in text.split("\n")) {
+            val words = paragraph.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (words.isEmpty()) continue
+            val current = StringBuilder()
+            for (word in words) {
+                if (current.isEmpty()) {
+                    current.append(word)
+                } else if (current.length + 1 + word.length <= maxChars) {
+                    current.append(' ').append(word)
+                } else {
+                    result.add(current.toString())
+                    current.clear()
+                    current.append(word)
+                }
+            }
+            if (current.isNotEmpty()) result.add(current.toString())
+        }
+        return result
     }
 
     fun getKind(stack: ItemStack?): CustomItemKind? {
@@ -223,12 +278,12 @@ object FarmingItems {
     fun createGrowPot(amount: Int = 1): ItemStack = ItemStack(Material.FLOWER_POT, amount).apply {
         applyCmd(this, 1301)
         editMeta { m ->
-            m.displayName(Component.text("Grow Pot", TextColor.color(0xFCC860), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Place inside your property to grow strains.", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("1. Add Soil -> 2. Plant Seed -> 3. Water -> 4. Trim Buds", TextColor.color(0x58B8C2)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Grow Pot",
+                subtitleText = "Agriculture",
+                subtitleColor = TextColor.color(0x58C4F6),
+                description = "A sturdy 3D grow pot. Add soil first, plant a seed, water it, and trim when buds mature."
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.GROW_POT.id)
         }
@@ -237,13 +292,12 @@ object FarmingItems {
     fun createGrowTent(amount: Int = 1): ItemStack = ItemStack(Material.FLOWER_POT, amount).apply {
         applyCmd(this, 1312)
         editMeta { m ->
-            m.displayName(Component.text("Grow Tent", TextColor.color(0xC692FA), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Small grow tent with built-in LED lighting & pot.", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("⚡ Plants grow 35% faster (-1 Bud yield)", TextColor.color(0xFCC860)).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Hardware Store Value: $100", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Grow Tent",
+                subtitleText = "Agriculture",
+                subtitleColor = TextColor.color(0xC87DFF),
+                description = "A small grow tent with built-in LED lighting and pot. Plants grow 35% faster with slightly smaller yield."
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.GROW_TENT.id)
         }
@@ -256,15 +310,13 @@ object FarmingItems {
             SoilType.LONG_LIFE -> CustomItemKind.SOIL_LONG_LIFE
             SoilType.EXTRA_LONG_LIFE -> CustomItemKind.SOIL_EXTRA_LONG_LIFE
         }
+        val desc = when (type) {
+            SoilType.BASIC -> "Basic potting soil to grow plants in. Lasts for 1 harvest before expiring."
+            SoilType.LONG_LIFE -> "Long-lasting potting soil that can grow 2 plants before expiring."
+            SoilType.EXTRA_LONG_LIFE -> "Extra long-lasting potting soil that can grow 3 plants before expiring."
+        }
         editMeta { m ->
-            m.displayName(Component.text(type.displayName, type.color, TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Right-click an empty Grow Pot / Grow Tent to fill it.", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Durability: ${type.maxUses} plant harvest(s) before expiring", type.color).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Hardware Store Value: $${type.price.toInt()}", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
-            )
+            applySchedule1Tooltip(m, type.displayName, "Agriculture", type.color, desc)
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, kind.id)
         }
     }
@@ -274,32 +326,16 @@ object FarmingItems {
 
     fun createAdditive(type: AdditiveType, amount: Int = 1): ItemStack = ItemStack(Material.BONE_MEAL, amount).apply {
         applyCmd(this, type.cmd)
-        val (kind, desc, effectLine) = when (type) {
-            AdditiveType.FERTILIZER -> Triple(
-                CustomItemKind.ADDITIVE_FERTILIZER,
-                "All-natural fertilizer applied to a soiled pot.",
-                "Effect: +1 Bud Quality Tier (e.g. Standard -> Premium)"
-            )
-            AdditiveType.PGR -> Triple(
-                CustomItemKind.ADDITIVE_PGR,
-                "Plant Growth Regulator applied to a soiled pot.",
-                "Effect: +4 Extra Buds Yield | -1 Quality Tier"
-            )
-            AdditiveType.SPEED_GROW -> Triple(
-                CustomItemKind.ADDITIVE_SPEED_GROW,
-                "Chemical growth booster applied to a planted pot.",
-                "Effect: Instantly +50% Growth | -1 Quality Tier"
-            )
+        val (kind, desc) = when (type) {
+            AdditiveType.FERTILIZER -> CustomItemKind.ADDITIVE_FERTILIZER to
+                "All-natural fertilizer which increases the quality of your plant by 1 tier."
+            AdditiveType.PGR -> CustomItemKind.ADDITIVE_PGR to
+                "Plant growth regulator that adds +4 buds yield at the cost of 1 quality tier."
+            AdditiveType.SPEED_GROW -> CustomItemKind.ADDITIVE_SPEED_GROW to
+                "Instantly boosts plant growth by 50%, at the cost of 1 quality tier."
         }
         editMeta { m ->
-            m.displayName(Component.text(type.displayName, type.color, TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text(desc, NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text(effectLine, type.color).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Hardware Store Value: $${type.price.toInt()}", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
-            )
+            applySchedule1Tooltip(m, type.displayName, "Agriculture", type.color, desc)
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, kind.id)
         }
     }
@@ -307,12 +343,12 @@ object FarmingItems {
     fun createWateringCan(): ItemStack = ItemStack(Material.BUCKET, 1).apply {
         applyCmd(this, 1304)
         editMeta { m ->
-            m.displayName(Component.text("Watering Can", TextColor.color(0x38BDF8), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Right-click a soiled Grow Pot / Tent to water it.", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Can be used before OR after planting seeds!", TextColor.color(0x58B8C2)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Watering Can",
+                subtitleText = "Tool",
+                subtitleColor = TextColor.color(0x58C4F6),
+                description = "Holds water. Right-click a soiled grow pot before or after planting to hydrate it."
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.WATERING_CAN.id)
         }
@@ -321,13 +357,12 @@ object FarmingItems {
     fun createHarvestCutter(): ItemStack = ItemStack(Material.SHEARS, 1).apply {
         applyCmd(this, 1305)
         editMeta { m ->
-            m.displayName(Component.text("Plant Trimmers", TextColor.color(0xFCC860), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Hold in your MAIN HAND and right-click mature plants", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("to clip and harvest grown Buds!", TextColor.color(0x4ADE80)).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Hardware Store Value: $10", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Plant Trimmers",
+                subtitleText = "Tool",
+                subtitleColor = TextColor.color(0x4ADE80),
+                description = "A pair of plant trimmers. Hold in your main hand to harvest mature buds."
             )
             m.isUnbreakable = true
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.HARVEST_CUTTER.id)
@@ -337,13 +372,12 @@ object FarmingItems {
     fun createElectricTrimmers(): ItemStack = ItemStack(Material.SHEARS, 1).apply {
         applyCmd(this, 1310)
         editMeta { m ->
-            m.displayName(Component.text("Electric Plant Trimmers", TextColor.color(0x38BDF8), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("High-speed motorized shears for fast harvesting.", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("⚡ Clips clicked plant + ALL mature plants within 2.5 blocks!", TextColor.color(0xFCC860)).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Hardware Store Value: $50", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Electric Plant Trimmers",
+                subtitleText = "Tool",
+                subtitleColor = TextColor.color(0x58C4F6),
+                description = "Motorized plant trimmers. Harvests the clicked plant and all nearby mature plants at once."
             )
             m.isUnbreakable = true
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.ELECTRIC_TRIMMERS.id)
@@ -354,18 +388,13 @@ object FarmingItems {
         ItemStack(Material.WHEAT_SEEDS, amount).apply {
             applyCmd(this, strain.seedCmd)
             editMeta { m ->
-                m.displayName(
-                    Component.text("${strain.displayName} Seed ", strain.color, TextDecoration.BOLD)
-                        .append(Component.text("[${rarity.displayName}]", rarity.color))
-                        .decoration(TextDecoration.ITALIC, false)
-                )
-                m.lore(
-                    listOf(
-                        Component.text("Effect: ${strain.baseEffect} | Addictiveness: ${strain.addictivenessPct}%", TextColor.color(0x58B8C2)).decoration(TextDecoration.ITALIC, false),
-                        Component.text("Quality: ${rarity.displayName} (${rarity.arabicTag}) | Grow: ${strain.growSeconds}s", rarity.color).decoration(TextDecoration.ITALIC, false),
-                        Component.text("Seed Cost: $${strain.seedPrice.toInt()} | Suggested Sell: $${strain.baseStreetValue.toInt()}", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                        Component.text("Hold near a soiled Grow Pot -> Right-Click to plant", TextColor.color(0xFCC860)).decoration(TextDecoration.ITALIC, false)
-                    )
+                applySchedule1Tooltip(
+                    meta = m,
+                    title = "${strain.displayName} Seed",
+                    subtitleText = "★ ${rarity.displayName}",
+                    subtitleColor = rarity.color,
+                    description = "${strain.displayName} botanical seed with a ${strain.baseEffect.lowercase()} effect. Right-click a soiled pot to plant.",
+                    footer = "Grow Time: ${strain.growSeconds}s | Addictiveness: ${strain.addictivenessPct}%"
                 )
                 m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.SEED.id)
                 m.persistentDataContainer.set(strainKey, PersistentDataType.STRING, strain.id)
@@ -377,19 +406,15 @@ object FarmingItems {
         ItemStack(Material.GREEN_DYE, amount).apply {
             applyCmd(this, strain.budCmd)
             editMeta { m ->
-                val mixTag = if (mixed) " ★Mixed" else ""
                 val estVal = (strain.baseStreetValue * rarity.valueMultiplier * (if (mixed) 1.5 else 1.0)).toInt()
-                m.displayName(
-                    Component.text("${strain.displayName} Bud$mixTag ", strain.color, TextDecoration.BOLD)
-                        .append(Component.text("[${rarity.displayName}]", rarity.color))
-                        .decoration(TextDecoration.ITALIC, false)
-                )
-                m.lore(
-                    listOf(
-                        Component.text("Effect: ${strain.baseEffect} | Rarity: ${rarity.displayName} (${rarity.arabicTag})", rarity.color).decoration(TextDecoration.ITALIC, false),
-                        Component.text("Est. Value: ~$${estVal}/unit", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false),
-                        Component.text("Pack into Baggies (1x) or Shift-Click for Jar (5x) at Packaging Station", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false)
-                    )
+                val title = if (mixed) "${strain.displayName} (Mixed)" else strain.displayName
+                applySchedule1Tooltip(
+                    meta = m,
+                    title = title,
+                    subtitleText = "★ ${rarity.displayName}",
+                    subtitleColor = rarity.color,
+                    description = "${rarity.displayName}-quality ${strain.displayName} bud. Pack at a Packaging Station into Baggies or 5x Jars.",
+                    footer = "Effect: ${strain.baseEffect} | Est. Value: ~$${estVal}"
                 )
                 m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.BUD.id)
                 m.persistentDataContainer.set(strainKey, PersistentDataType.STRING, strain.id)
@@ -401,12 +426,12 @@ object FarmingItems {
     fun createEmptyBaggie(amount: Int = 1): ItemStack = ItemStack(Material.PAPER, amount).apply {
         applyCmd(this, 1210)
         editMeta { m ->
-            m.displayName(Component.text("Baggie", TextColor.color(0xCBD5E1), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("A small plastic baggie. Holds 1x unit of product.", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Hardware Store Value: $1", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Baggie",
+                subtitleText = "Packaging",
+                subtitleColor = TextColor.color(0x58C4F6),
+                description = "A small plastic baggie. Holds 1x unit of any product."
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.BAGGIE_EMPTY.id)
         }
@@ -415,12 +440,12 @@ object FarmingItems {
     fun createEmptyJar(amount: Int = 1): ItemStack = ItemStack(Material.GLASS_BOTTLE, amount).apply {
         applyCmd(this, 1211)
         editMeta { m ->
-            m.displayName(Component.text("Jar", TextColor.color(0x58B8C2), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Clear glass mason jar. Holds 5x units of product.", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Hardware Store Value: $3", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Jar",
+                subtitleText = "Packaging",
+                subtitleColor = TextColor.color(0x58C4F6),
+                description = "A clear glass mason jar to keep bulk product in. Holds 5x units of any product."
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.JAR_EMPTY.id)
         }
@@ -430,19 +455,15 @@ object FarmingItems {
         ItemStack(Material.PAPER, amount).apply {
             applyCmd(this, strain.bagCmd)
             editMeta { m ->
-                val mixTag = if (mixed) " ★Mixed" else ""
                 val estVal = (strain.baseStreetValue * rarity.valueMultiplier * 1.35 * (if (mixed) 1.5 else 1.0)).toInt()
-                m.displayName(
-                    Component.text("${strain.displayName} Baggie$mixTag ", strain.color, TextDecoration.BOLD)
-                        .append(Component.text("[${rarity.displayName}]", rarity.color))
-                        .decoration(TextDecoration.ITALIC, false)
-                )
-                m.lore(
-                    listOf(
-                        Component.text("Packaged Product (1x Unit) | ${strain.baseEffect}", TextColor.color(0x58B8C2)).decoration(TextDecoration.ITALIC, false),
-                        Component.text("Rarity: ${rarity.displayName} (${rarity.arabicTag})", rarity.color).decoration(TextDecoration.ITALIC, false),
-                        Component.text("Street Value: ~$${estVal}", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                    )
+                val title = if (mixed) "${strain.displayName} Baggie (Mixed)" else "${strain.displayName} Baggie"
+                applySchedule1Tooltip(
+                    meta = m,
+                    title = title,
+                    subtitleText = "★ ${rarity.displayName}",
+                    subtitleColor = rarity.color,
+                    description = "Packaged 1x unit of ${rarity.displayName.lowercase()}-quality ${strain.displayName} ready for street sale.",
+                    footer = "Effect: ${strain.baseEffect} | Street Value: ~$${estVal}"
                 )
                 m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.BAGGIE.id)
                 m.persistentDataContainer.set(strainKey, PersistentDataType.STRING, strain.id)
@@ -455,19 +476,15 @@ object FarmingItems {
         ItemStack(Material.GLASS_BOTTLE, amount).apply {
             applyCmd(this, strain.jarCmd)
             editMeta { m ->
-                val mixTag = if (mixed) " ★Mixed" else ""
                 val estVal = (strain.baseStreetValue * 5.0 * rarity.valueMultiplier * 1.45 * (if (mixed) 1.5 else 1.0)).toInt()
-                m.displayName(
-                    Component.text("${strain.displayName} Jar (5x)$mixTag ", strain.color, TextDecoration.BOLD)
-                        .append(Component.text("[${rarity.displayName}]", rarity.color))
-                        .decoration(TextDecoration.ITALIC, false)
-                )
-                m.lore(
-                    listOf(
-                        Component.text("Bulk Sealed Jar (5x Units) | ${strain.baseEffect}", TextColor.color(0x58B8C2)).decoration(TextDecoration.ITALIC, false),
-                        Component.text("Rarity: ${rarity.displayName} (${rarity.arabicTag})", rarity.color).decoration(TextDecoration.ITALIC, false),
-                        Component.text("Street Value: ~$${estVal}", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                    )
+                val title = if (mixed) "${strain.displayName} Jar (Mixed)" else "${strain.displayName} Jar"
+                applySchedule1Tooltip(
+                    meta = m,
+                    title = title,
+                    subtitleText = "★ ${rarity.displayName}",
+                    subtitleColor = rarity.color,
+                    description = "Sealed 5x bulk glass jar of ${rarity.displayName.lowercase()}-quality ${strain.displayName}.",
+                    footer = "Effect: ${strain.baseEffect} | Street Value: ~$${estVal}"
                 )
                 m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.JAR.id)
                 m.persistentDataContainer.set(strainKey, PersistentDataType.STRING, strain.id)
@@ -479,12 +496,12 @@ object FarmingItems {
     fun createPotSprinkler(amount: Int = 1): ItemStack = ItemStack(Material.DISPENSER, amount).apply {
         applyCmd(this, 1404)
         editMeta { m ->
-            m.displayName(Component.text("Pot Sprinkler", TextColor.color(0x38BDF8), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Automatically waters adjacent (4-side) Grow Pots & Tents.", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Right-click to trigger immediately • Hardware Store: $200", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Pot Sprinkler",
+                subtitleText = "Agriculture",
+                subtitleColor = TextColor.color(0x58C4F6),
+                description = "Automatically waters up to 4 adjacent grow pots or grow tents."
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.POT_SPRINKLER.id)
         }
@@ -493,12 +510,12 @@ object FarmingItems {
     fun createBigSprinkler(amount: Int = 1): ItemStack = ItemStack(Material.DISPENSER, amount).apply {
         applyCmd(this, 1405)
         editMeta { m ->
-            m.displayName(Component.text("Big Sprinkler", TextColor.color(0xFACC15), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Automatically waters ALL 8 surrounding Grow Pots & Tents (3x3)!", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Right-click to trigger immediately • Hardware Store: $1,000", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Big Sprinkler",
+                subtitleText = "Agriculture",
+                subtitleColor = TextColor.color(0xFACC15),
+                description = "Automatically waters up to 8 surrounding grow pots or tents in a 3x3 area."
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.BIG_SPRINKLER.id)
         }
@@ -507,12 +524,12 @@ object FarmingItems {
     fun createSoilPourer(amount: Int = 1): ItemStack = ItemStack(Material.HOPPER, amount).apply {
         applyCmd(this, 1406)
         editMeta { m ->
-            m.displayName(Component.text("Soil Pourer", TextColor.color(0xFCC860), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Right-click with Soil bags to load, then automatically refills", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("adjacent empty Grow Pots & Tents! • Hardware Store: $300", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Soil Pourer",
+                subtitleText = "Agriculture",
+                subtitleColor = TextColor.color(0x58C4F6),
+                description = "Load with soil bags to automatically refill adjacent empty grow pots or grow tents."
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.SOIL_POURER.id)
         }
@@ -521,28 +538,22 @@ object FarmingItems {
     fun createMachineItem(kind: CustomItemKind, amount: Int = 1): ItemStack {
         val (mat, cmd, title, col, desc) = when (kind) {
             CustomItemKind.MACHINE_PACKAGING -> MachineSpec(
-                Material.CRAFTING_TABLE, 1401, "Packaging Station", TextColor.color(0x58B8C2),
-                "Packs Buds into Baggies (1x) or Shift-Click for Jars (5x)!"
+                Material.CRAFTING_TABLE, 1401, "Packaging Station", TextColor.color(0x58C4F6),
+                "Provides a clean surface to pack buds into Baggies (1x) or Shift-Click for Jars (5x)."
             )
             CustomItemKind.MACHINE_MIXING -> MachineSpec(
-                Material.BREWING_STAND, 1402, "Mixing Station", TextColor.color(0xC692FA),
-                "Mixes Buds with ingredients for +50% Street Value ($500)"
+                Material.BREWING_STAND, 1402, "Mixing Station", TextColor.color(0xC87DFF),
+                "Mixes harvested buds with Gas-Mart ingredients to create higher-value batches (+50%)."
             )
             else -> MachineSpec(
-                Material.CAMPFIRE, 1403, "Drying Rack", TextColor.color(0xFCC860),
-                "Cures raw Buds over time to upgrade Rarity (+1 Tier!)"
+                Material.CAMPFIRE, 1403, "Drying Rack", TextColor.color(0xFACC15),
+                "Cures raw buds over time inside your property to upgrade their quality by 1 tier."
             )
         }
         return ItemStack(mat, amount).apply {
             applyCmd(this, cmd)
             editMeta { m ->
-                m.displayName(Component.text(title, col, TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-                m.lore(
-                    listOf(
-                        Component.text(desc, NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                        Component.text("Place inside your property • Works while offline!", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                    )
-                )
+                applySchedule1Tooltip(m, title, "Furniture", col, desc)
                 m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, kind.id)
             }
         }
@@ -567,13 +578,13 @@ object FarmingItems {
     fun createCuke(amount: Int = 1): ItemStack = ItemStack(Material.POTION, amount).apply {
         applyCmd(this, 1703)
         editMeta { m ->
-            m.displayName(Component.text("Cuke", TextColor.color(0xFF5E5E), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Gas-Mart Mixer Ingredient | Effect: Energizing", TextColor.color(0xFCC860)).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Use in Mixing Station to boost product value (+50%)", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Gas-Mart Value: $2", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Cuke",
+                subtitleText = "Ingredient",
+                subtitleColor = TextColor.color(0x58C4F6),
+                description = "A refreshing can of Cuke that leaves you feeling energized. Mixing Station ingredient.",
+                footer = "Effect: Energizing"
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.MIXER_CUKE.id)
         }
@@ -582,13 +593,13 @@ object FarmingItems {
     fun createEnergyDrink(amount: Int = 1): ItemStack = ItemStack(Material.POTION, amount).apply {
         applyCmd(this, 1704)
         editMeta { m ->
-            m.displayName(Component.text("Energy Drink", TextColor.color(0x38BDF8), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(
-                listOf(
-                    Component.text("Gas-Mart Mixer Ingredient | Effect: Athletic", TextColor.color(0x38BDF8)).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Use in Mixing Station to boost product value (+50%)", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
-                    Component.text("Gas-Mart Value: $6", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false)
-                )
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Energy Drink",
+                subtitleText = "Ingredient",
+                subtitleColor = TextColor.color(0x58C4F6),
+                description = "High-caffeine canned energy drink used as a Mixing Station ingredient.",
+                footer = "Effect: Athletic"
             )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.MIXER_ENERGY_DRINK.id)
         }
@@ -597,8 +608,13 @@ object FarmingItems {
     fun createCocaLeaf(amount: Int = 1): ItemStack = ItemStack(Material.KELP, amount).apply {
         applyCmd(this, 1705)
         editMeta { m ->
-            m.displayName(Component.text("Coca Leaf", TextColor.color(0x7CD676), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(listOf(Component.text("Raw Schedule 1 botanical leaf (Salvador Moreno tier)", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false)))
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Coca Leaf",
+                subtitleText = "★ Standard",
+                subtitleColor = ProductRarity.STANDARD.color,
+                description = "Freshly harvested botanical coca leaf used in advanced processing."
+            )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.COCA_LEAF.id)
         }
     }
@@ -606,8 +622,13 @@ object FarmingItems {
     fun createCrystalShard(amount: Int = 1): ItemStack = ItemStack(Material.AMETHYST_SHARD, amount).apply {
         applyCmd(this, 1706)
         editMeta { m ->
-            m.displayName(Component.text("Crystal Product", TextColor.color(0x93C5FD), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(listOf(Component.text("Schedule 1 advanced refined crystal (Shirley Watts tier)", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false)))
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Crystal Product",
+                subtitleText = "★ Standard",
+                subtitleColor = ProductRarity.STANDARD.color,
+                description = "Standard-quality refined crystal batch produced through lab synthesis."
+            )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.CRYSTAL_SHARD.id)
         }
     }
@@ -615,8 +636,13 @@ object FarmingItems {
     fun createPowderRock(amount: Int = 1): ItemStack = ItemStack(Material.SUGAR, amount).apply {
         applyCmd(this, 1707)
         editMeta { m ->
-            m.displayName(Component.text("Refined Powder", TextColor.color(0xF8FAFC), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
-            m.lore(listOf(Component.text("Schedule 1 advanced refined product (Salvador Moreno tier)", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false)))
+            applySchedule1Tooltip(
+                meta = m,
+                title = "Refined Powder",
+                subtitleText = "★ Standard",
+                subtitleColor = ProductRarity.STANDARD.color,
+                description = "Standard-quality refined powder processed from botanical coca leaves."
+            )
             m.persistentDataContainer.set(itemKindKey, PersistentDataType.STRING, CustomItemKind.POWDER_ROCK.id)
         }
     }

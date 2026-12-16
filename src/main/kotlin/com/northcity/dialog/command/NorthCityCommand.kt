@@ -1,5 +1,8 @@
 package com.northcity.dialog.command
 
+import com.northcity.dialog.catalog.CatalogMenuManager
+import com.northcity.dialog.catalog.Schedule1Catalog
+import com.northcity.dialog.catalog.Schedule1Category
 import com.northcity.dialog.compat.MoneyHook
 import com.northcity.dialog.config.DialogConfig
 import com.northcity.dialog.dialogue.DialogueRegistry
@@ -89,6 +92,10 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 )
                 DialogManager.start(session)
             }
+
+            "catalog", "items", "shopitems" -> handleCatalogCommand(sender, args)
+
+            "item" -> handleItemCommand(sender, args)
 
             "plant", "plants" -> handlePlantCommand(sender, args)
 
@@ -220,7 +227,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     " | Cash: $c | Bank: $b | Police: $phase"
                 } else ""
                 sender.sendMessage(
-                    Component.text("[NorthCityDialog v2.7.0] ", accent)
+                    Component.text("[NorthCityDialog v2.9.0] ", accent)
                         .append(Component.text("Day $day | NPCs: ${NpcLifeManager.count()} | Nodes: ${WaypointGraph.count()} | Vault: ${MoneyHook.isVaultConnected()}$extra", NamedTextColor.GRAY))
                 )
             }
@@ -228,13 +235,64 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
             else -> {
                 sender.sendMessage(
                     Component.text("Usage: ", accent)
-                        .append(Component.text("/ncdialog <test|start|say|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>", NamedTextColor.WHITE))
+                        .append(Component.text("/ncdialog <test|start|say|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>", NamedTextColor.WHITE))
                 )
             }
         }
         return true
     }
 
+
+    private fun handleCatalogCommand(sender: CommandSender, args: Array<out String>) {
+        if (sender !is Player) { playerOnly(sender); return }
+        val catArg = args.getOrNull(1)
+        if (catArg.isNullOrBlank()) {
+            CatalogMenuManager.openCategoriesMenu(sender)
+            return
+        }
+        val cat = Schedule1Category.parse(catArg)
+        if (cat == null) {
+            sender.sendMessage(Component.text("Categories: ${Schedule1Category.entries.joinToString(", ") { it.id }}", NamedTextColor.YELLOW))
+            return
+        }
+        CatalogMenuManager.openCategory(sender, cat, 0)
+    }
+
+    private fun handleItemCommand(sender: CommandSender, args: Array<out String>) {
+        when (args.getOrNull(1)?.lowercase()) {
+            "list" -> {
+                val cat = Schedule1Category.parse(args.getOrNull(2))
+                val items = if (cat != null) Schedule1Catalog.byCategory(cat) else Schedule1Catalog.ALL_ITEMS
+                val header = cat?.displayName ?: "All Schedule 1 Items"
+                sender.sendMessage(
+                    Component.text("[$header (${items.size})] ", accent, TextDecoration.BOLD)
+                        .append(Component.text(items.joinToString(", ") { it.id }, NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+                )
+            }
+            "give" -> {
+                var idx = 2
+                val target: Player = if (args.size >= 4 && Bukkit.getPlayerExact(args[2]) != null) {
+                    idx = 3
+                    Bukkit.getPlayerExact(args[2])!!
+                } else {
+                    (sender as? Player) ?: run { playerOnly(sender); return }
+                }
+                val itemId = args.getOrNull(idx) ?: run {
+                    sender.sendMessage(Component.text("Usage: /ncdialog item give [player] <item_id> [amount]", NamedTextColor.YELLOW))
+                    return
+                }
+                val amt = args.getOrNull(idx + 1)?.toIntOrNull()?.coerceIn(1, 64) ?: 1
+                val stack = Schedule1Catalog.createItem(itemId, amt) ?: run {
+                    sender.sendMessage(Component.text("Unknown Schedule 1 item '$itemId'. Open /ncdialog catalog or run /ncdialog item list.", NamedTextColor.RED))
+                    return
+                }
+                val leftovers = target.inventory.addItem(stack)
+                for (extra in leftovers.values) target.world.dropItemNaturally(target.location, extra)
+                sender.sendMessage(Component.text("[Catalog] Gave ${stack.amount}x $itemId to ${target.name}.", NamedTextColor.GREEN))
+            }
+            else -> sender.sendMessage(Component.text("Usage: /ncdialog item <give|list>", NamedTextColor.YELLOW))
+        }
+    }
 
     private fun handlePlantCommand(sender: CommandSender, args: Array<out String>) {
         when (args.getOrNull(1)?.lowercase()) {
@@ -785,13 +843,15 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
         args: Array<out String>
     ): MutableList<String> {
         return when (args.size) {
-            1 -> listOf("test", "start", "say", "plant", "quest", "farm", "machine", "job", "prop", "node", "npc", "trust", "time", "police", "moneyfx", "close", "list", "reload", "status")
+            1 -> listOf("test", "start", "say", "catalog", "item", "plant", "quest", "farm", "machine", "job", "prop", "node", "npc", "trust", "time", "police", "moneyfx", "close", "list", "reload", "status")
                 .filter { it.startsWith(args[0], ignoreCase = true) }
                 .toMutableList()
             2 -> when (args[0].lowercase()) {
                 "start", "say", "close", "trust" -> Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[1], true) }.toMutableList()
                 "police" -> listOf("investigating", "arrest", "dead", "clear").filter { it.startsWith(args[1], true) }.toMutableList()
                 "npc" -> listOf("spawn", "create", "list", "info", "respawn").filter { it.startsWith(args[1], true) }.toMutableList()
+                "catalog", "items", "shopitems" -> Schedule1Category.entries.map { it.id }.filter { it.startsWith(args[1], true) }.toMutableList()
+                "item" -> listOf("give", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "plant", "plants" -> listOf("list", "give").filter { it.startsWith(args[1], true) }.toMutableList()
                 "quest", "obj" -> listOf("set", "addobj", "progress", "complete", "clear", "demo").filter { it.startsWith(args[1], true) }.toMutableList()
                 "farm" -> listOf("give", "kit", "kit_pro").filter { it.startsWith(args[1], true) }.toMutableList()
@@ -808,6 +868,11 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 "npc" -> when (args[1].lowercase()) {
                     "spawn" -> listOf("citizen", "cop").filter { it.startsWith(args[2], true) }.toMutableList()
                     "info", "respawn" -> NpcLifeManager.allProfiles().map { it.id }.filter { it.startsWith(args[2], true) }.toMutableList()
+                    else -> mutableListOf()
+                }
+                "item" -> when (args[1].lowercase()) {
+                    "give" -> (Schedule1Catalog.allIds() + Bukkit.getOnlinePlayers().map { it.name }).filter { it.startsWith(args[2], true) }.toMutableList()
+                    "list" -> Schedule1Category.entries.map { it.id }.filter { it.startsWith(args[2], true) }.toMutableList()
                     else -> mutableListOf()
                 }
                 "plant", "plants" -> if (args[1].equals("give", true)) (listOf("all") + PlantDecoType.entries.map { it.id }).filter { it.startsWith(args[2], true) }.toMutableList() else mutableListOf()

@@ -507,7 +507,7 @@ object FarmingManager : Listener {
         player.sendMessage(
             Component.text("[Harvest] ", TextColor.color(0x5BFF82), TextDecoration.BOLD)
                 .append(Component.text("Clipped ${totalYield}x ${strain.displayName} Buds ", strain.color).decoration(TextDecoration.BOLD, false))
-                .append(Component.text("[${finalRarity.displayName} / ${finalRarity.arabicTag}]", finalRarity.color, TextDecoration.BOLD))
+                .append(Component.text("[${finalRarity.displayName}]", finalRarity.color, TextDecoration.BOLD))
                 .append(Component.text(soilNote, NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
         )
     }
