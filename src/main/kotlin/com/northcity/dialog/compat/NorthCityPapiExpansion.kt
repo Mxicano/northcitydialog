@@ -15,7 +15,7 @@ class NorthCityPapiExpansion(private val plugin: Plugin) : PlaceholderExpansion(
 
     override fun getAuthor(): String = "NorthCity"
 
-    override fun getVersion(): String = "4.6.0"
+    override fun getVersion(): String = "4.7.0"
 
     override fun persist(): Boolean = true
 
@@ -61,6 +61,7 @@ class NorthCityPapiExpansion(private val plugin: Plugin) : PlaceholderExpansion(
             "atm_remaining" -> return com.northcity.dialog.economy.BankManager.getWeeklyDepositRemaining(uuid).toLong().toString()
             "intro_done" -> return com.northcity.dialog.progression.RankManager.isIntroCompleted(uuid).toString()
             "is_new_player" -> return (!com.northcity.dialog.progression.RankManager.isIntroCompleted(uuid)).toString()
+            "backpack_slots" -> return com.northcity.dialog.gameplay.InventoryLockManager.getUnlockedExtraSlots(uuid).toString()
         }
 
         if (key.startsWith("quest_done_")) {

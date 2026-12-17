@@ -79,6 +79,9 @@ data class EconomyConfig(
     val startingCashOnReset: Double = 0.0,
     val enforceItemRanks: Boolean = true,
     val supplierRequireZeroDebt: Boolean = false,
+    val lockMainInventory: Boolean = true,
+    val adminBypassInventoryLock: Boolean = true,
+    val hideInventoryInPhone: Boolean = true,
     val autoTriggerIntroOnJoin: Boolean = true,
     val introRejoinDelayTicks: Long = 40L,
     val onResetCommands: List<String> = listOf("typewriter trigger %player_name% first_join_intro")
@@ -344,6 +347,9 @@ object DialogConfig {
             startingCashOnReset = yaml.getDouble("economy.starting-cash-on-reset", 0.0).coerceAtLeast(0.0),
             enforceItemRanks = yaml.getBoolean("economy.enforce-item-ranks", true),
             supplierRequireZeroDebt = yaml.getBoolean("economy.supplier-require-zero-debt", false),
+            lockMainInventory = yaml.getBoolean("economy.lock-main-inventory", true),
+            adminBypassInventoryLock = yaml.getBoolean("economy.admin-bypass-inventory-lock", true),
+            hideInventoryInPhone = yaml.getBoolean("economy.hide-inventory-in-phone", true),
             autoTriggerIntroOnJoin = yaml.getBoolean("economy.auto-trigger-intro-on-join", true),
             introRejoinDelayTicks = yaml.getLong("economy.intro-rejoin-delay-ticks", 40L).coerceIn(10L, 200L),
             onResetCommands = yaml.getStringList("economy.on-reset-commands").ifEmpty {
@@ -502,7 +508,7 @@ object DialogConfig {
 
     private val DEFAULT_YAML = """
         # ============================================
-        # NorthCityDialog v4.6 Configuration (Paper 1.21.4)
+        # NorthCityDialog v4.7 Configuration (Paper 1.21.4)
         # Reload live in-game via: /ncdialog reload
         # ============================================
         hud:
@@ -542,6 +548,12 @@ object DialogConfig {
           enforce-item-ranks: true
           # If false, players can order dead drops up to their Supplier Credit Limit; if true, ANY unpaid debt blocks new orders
           supplier-require-zero-debt: false
+          # Lock the 27 main inventory slots (only Hotbar allowed until player unlocks a Backpack!)
+          lock-main-inventory: true
+          # Admins in CREATIVE mode bypass inventory lock automatically while building
+          admin-bypass-inventory-lock: true
+          # Temporarily hide player inventory & hotbar items while the Vertical Phone is open
+          hide-inventory-in-phone: true
           # If true, brand-new players AND anyone who disconnected mid-intro automatically replay first_join_intro on join!
           auto-trigger-intro-on-join: true
           intro-rejoin-delay-ticks: 40

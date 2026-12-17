@@ -318,7 +318,7 @@ object Schedule1Catalog {
 
         return ItemStack(def.material, maxStack).apply {
             editMeta { m ->
-                m.setCustomModelData(def.customModelData)
+                if (def.material == Material.PAPER) FarmingItems.applyPaperModel(m, def.customModelData) else m.setCustomModelData(def.customModelData)
                 FarmingItems.applySchedule1Tooltip(
                     meta = m,
                     title = def.displayName,

@@ -237,6 +237,7 @@ object MapAppManager : Listener {
         }
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
 
+        PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
         playClick(player, 1.15f)
     }
@@ -324,6 +325,7 @@ object MapAppManager : Listener {
             }
             PhoneUiHelper.slot(0, 6) -> {
                 player.closeInventory()
+                PhoneInventoryHider.restoreNow(player)
                 giveLiveGpsMapItem(player)
             }
             PhoneUiHelper.slot(5, 2) -> PhoneManager.openHome(player)

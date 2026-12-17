@@ -443,6 +443,7 @@ object BankManager : Listener {
         inv.setItem(closeSlot, com.northcity.dialog.phone.PhoneUiHelper.closeButton("Close"))
         holder.slotActionMap[closeSlot] = "close"
 
+        com.northcity.dialog.phone.PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 

@@ -188,7 +188,7 @@ object RankUnlockMenuManager : Listener {
         val nextNote = if (nextRank != null) "Next: ${nextRank.displayName} (${RankManager.getXpToNext(player.uniqueId)} XP left)" else "MAX RANK REACHED!"
         val trophy = ItemStack(Material.PAPER, 1).apply {
             editMeta { m ->
-                m.setCustomModelData(3208)
+                FarmingItems.applyPaperModel(m, 3208)
                 FarmingItems.applySchedule1Tooltip(
                     meta = m,
                     title = topRank.displayName,

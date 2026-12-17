@@ -1,5 +1,5 @@
 name: NorthCityDialog
-version: 4.6.0
+version: 4.7.0
 main: com.northcity.dialog.NorthCityDialogPlugin
 api-version: '1.21'
 author: NorthCity
@@ -18,7 +18,7 @@ softdepend:
 commands:
   ncdialog:
     description: Manage North City systems, setup wizard, phone, map, stashes, meetups, suppliers, dealers, shops, quests, farming, NPCs, police, and HUD
-    usage: /ncdialog <setup|test|start|say|sale|rank|atm|bank|cinematic|reset|intro|db|customer|phone|map|stash|meetup|supplier|dealer|shop|eco|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>
+    usage: /ncdialog <setup|invlock|test|start|say|sale|rank|atm|bank|cinematic|reset|intro|db|customer|phone|map|stash|meetup|supplier|dealer|shop|eco|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>
     aliases:
       - northcitydialog
       - ncd

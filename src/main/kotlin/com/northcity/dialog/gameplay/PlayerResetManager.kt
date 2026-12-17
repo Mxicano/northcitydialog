@@ -41,6 +41,7 @@ object PlayerResetManager {
         SkateboardManager.dismount(target, silent = true)
         DialogManager.end(uuid, clearVisuals = true)
         PoliceWantedManager.clearWanted(target, silent = true)
+        com.northcity.dialog.phone.PhoneInventoryHider.discardStash(uuid)
         target.closeInventory()
 
         // 2. Wipe Vault Cash back to configured starting cash (default $0)
@@ -66,6 +67,7 @@ object PlayerResetManager {
         ObjectiveManager.clearQuest(target)
         NpcLifeManager.resetPlayerTrust(uuid)
         PropertyManager.resetPlayer(target)
+        InventoryLockManager.resetPlayer(uuid)
 
         // 4. Clear inventory & armor, heal vitals, give fresh locked Slot-9 Smartphone
         target.inventory.clear()
@@ -78,6 +80,7 @@ object PlayerResetManager {
         if (DialogConfig.phone.enabled && DialogConfig.phone.giveOnJoin) {
             PhoneManager.givePhone(target)
         }
+        InventoryLockManager.enforce(target)
 
         // 5. Teleport back to main city spawn
         val mainWorld = Bukkit.getWorlds().firstOrNull { !it.name.equals(DialogConfig.properties.worldName, ignoreCase = true) }

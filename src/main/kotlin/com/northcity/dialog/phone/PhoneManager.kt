@@ -129,6 +129,7 @@ object PhoneManager : Listener {
         player.inventory.contents.any { isPhoneItem(it) }
 
     fun givePhone(player: Player) {
+        if (PhoneInventoryHider.isHidden(player.uniqueId)) return
         val inv = player.inventory
         for (slot in 0 until inv.size) {
             if (slot != PHONE_SLOT && isPhoneItem(inv.getItem(slot))) {
@@ -153,7 +154,7 @@ object PhoneManager : Listener {
     private fun appIcon(cmd: Int, title: String, sub: String, subCol: TextColor, description: String, footer: String? = null): ItemStack {
         return ItemStack(Material.PAPER, 1).apply {
             editMeta { m ->
-                m.setCustomModelData(cmd)
+                FarmingItems.applyPaperModel(m, cmd)
                 FarmingItems.applySchedule1Tooltip(m, title, sub, subCol, description, footer)
             }
         }
@@ -280,6 +281,7 @@ object PhoneManager : Listener {
         // Row 5 Dock: Close Phone (5, 4)
         inv.setItem(PhoneUiHelper.slot(5, 4), PhoneUiHelper.closeButton("Put Away Phone"))
 
+        PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
         playClick(player, 1.25f)
     }
@@ -335,6 +337,7 @@ object PhoneManager : Listener {
         )
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
 
+        PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 
@@ -492,6 +495,7 @@ object PhoneManager : Listener {
 
         holder.slotActionMap[PhoneUiHelper.slot(5, 4)] = "decline"
 
+        PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 
@@ -542,6 +546,7 @@ object PhoneManager : Listener {
         inv.setItem(PhoneUiHelper.slot(4, 4), tip)
         inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Phone Home"))
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+        PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 
@@ -602,6 +607,7 @@ object PhoneManager : Listener {
 
         inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Phone Home"))
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+        PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 
@@ -670,6 +676,7 @@ object PhoneManager : Listener {
 
         inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Dealers"))
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+        PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 
@@ -717,6 +724,7 @@ object PhoneManager : Listener {
 
         inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Phone Home"))
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+        PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 
@@ -794,6 +802,7 @@ object PhoneManager : Listener {
 
         inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Suppliers"))
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+        PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 
@@ -832,6 +841,7 @@ object PhoneManager : Listener {
         }
 
         inv.setItem(PhoneUiHelper.slot(5, 4), PhoneUiHelper.closeButton("Close"))
+        PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 
@@ -1022,7 +1032,7 @@ object PhoneManager : Listener {
                         DialogManager.refreshPlayerNow(player)
                     }
                     Schedule1Catalog.createItem(cid, qty)?.let { stack ->
-                        player.inventory.addItem(stack).values.forEach { player.world.dropItemNaturally(player.location, it) }
+                        PhoneInventoryHider.giveItemSafely(player, stack)
                     }
                     playClick(player, 1.45f)
                     val itemName = Schedule1Catalog.get(cid)?.displayName ?: cid

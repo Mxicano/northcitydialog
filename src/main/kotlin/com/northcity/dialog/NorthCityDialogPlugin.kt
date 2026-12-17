@@ -15,6 +15,7 @@ import com.northcity.dialog.economy.BankManager
 import com.northcity.dialog.farming.FarmingManager
 import com.northcity.dialog.gameplay.ConsumableEffectsManager
 import com.northcity.dialog.gameplay.IntroManager
+import com.northcity.dialog.gameplay.InventoryLockManager
 import com.northcity.dialog.gameplay.SkateboardManager
 import com.northcity.dialog.progression.RankManager
 import com.northcity.dialog.progression.RankUnlockMenuManager
@@ -27,6 +28,7 @@ import com.northcity.dialog.phone.AerialMapManager
 import com.northcity.dialog.phone.CustomerOrderManager
 import com.northcity.dialog.phone.MapAppManager
 import com.northcity.dialog.phone.MapShortcutCommand
+import com.northcity.dialog.phone.PhoneInventoryHider
 import com.northcity.dialog.phone.PhoneManager
 import com.northcity.dialog.phone.PhoneNotificationManager
 import com.northcity.dialog.phone.PhoneShortcutCommand
@@ -85,12 +87,14 @@ class NorthCityDialogPlugin : JavaPlugin() {
         SupplierPaymentStashManager.register(this)
         CustomerOrderManager.register(this)
         MapAppManager.register(this)
+        PhoneInventoryHider.register(this)
         PhoneManager.register(this)
         AerialMapManager.register(this)
         NpcAmbientAiManager.register(this)
         BankManager.register(this)
         SkateboardManager.register(this)
         ConsumableEffectsManager.register(this)
+        InventoryLockManager.register(this)
         IntroManager.register(this)
         RankUnlockMenuManager.register(this)
         AdminSetupMenuManager.register(this)
@@ -109,7 +113,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         getCommand("map")?.setExecutor(MapShortcutCommand())
 
         logger.info(
-            "NorthCityDialog v4.6.0 enabled! Shops: ${ShopManager.shopCount()} | Dealers: ${DealerManager.dealerCount()} (5-slot) | " +
+            "NorthCityDialog v4.7.0 enabled! Shops: ${ShopManager.shopCount()} | Dealers: ${DealerManager.dealerCount()} (5-slot) | " +
                 "Stashes: ${SupplierManager.stashCount()} | Meetups: ${SupplierManager.meetupSpotCount()} | " +
                 "DB: ${DatabaseManager.engineLabel()} | Vault: ${MoneyHook.isVaultConnected()} | FancyNpcs: ${FancyNpcsHook.isAvailable()} (hook=${FancyNpcsHook.isEventHooked()}) | WorldGuard: ${WorldGuardHook.isAvailable()} | PAPI: $papiRegistered"
         )
@@ -121,6 +125,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         WorldProtectionListener.shutdown()
         AdminSetupMenuManager.shutdown()
         RankUnlockMenuManager.shutdown()
+        InventoryLockManager.shutdown()
         IntroManager.shutdown()
         ConsumableEffectsManager.shutdown()
         SkateboardManager.shutdown()
@@ -128,6 +133,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         RankManager.save()
         NpcAmbientAiManager.shutdown()
         AerialMapManager.shutdown()
+        PhoneInventoryHider.shutdown()
         PhoneManager.shutdown()
         MapAppManager.shutdown()
         CustomerOrderManager.shutdown()

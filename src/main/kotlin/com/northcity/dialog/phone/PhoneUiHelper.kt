@@ -71,7 +71,7 @@ object PhoneUiHelper {
     fun uiButton(cmd: Int, title: String, sub: String, subCol: TextColor, desc: String, footer: String? = null): ItemStack {
         return ItemStack(Material.PAPER, 1).apply {
             editMeta { m ->
-                m.setCustomModelData(cmd)
+                FarmingItems.applyPaperModel(m, cmd)
                 FarmingItems.applySchedule1Tooltip(m, title, sub, subCol, desc, footer)
             }
         }
@@ -80,7 +80,7 @@ object PhoneUiHelper {
     @Suppress("DEPRECATION")
     fun backButton(label: String = "Back"): ItemStack = ItemStack(Material.PAPER, 1).apply {
         editMeta { m ->
-            m.setCustomModelData(CMD_BACK)
+            FarmingItems.applyPaperModel(m, CMD_BACK)
             m.displayName(Component.text("<- $label", TextColor.color(0xFCC860), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
         }
     }
@@ -88,7 +88,7 @@ object PhoneUiHelper {
     @Suppress("DEPRECATION")
     fun closeButton(label: String = "Close Phone"): ItemStack = ItemStack(Material.PAPER, 1).apply {
         editMeta { m ->
-            m.setCustomModelData(CMD_CLOSE)
+            FarmingItems.applyPaperModel(m, CMD_CLOSE)
             m.displayName(Component.text(label, TextColor.color(0xFF5E5E), TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false))
         }
     }

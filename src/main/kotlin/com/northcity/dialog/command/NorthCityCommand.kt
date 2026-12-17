@@ -30,6 +30,7 @@ import com.northcity.dialog.util.DatabaseManager
 import com.northcity.dialog.economy.BankManager
 import com.northcity.dialog.gameplay.CinematicTitleManager
 import com.northcity.dialog.gameplay.IntroManager
+import com.northcity.dialog.gameplay.InventoryLockManager
 import com.northcity.dialog.gameplay.PlayerResetManager
 import com.northcity.dialog.progression.RankManager
 import com.northcity.dialog.progression.RankUnlockMenuManager
@@ -118,6 +119,8 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 if (sender !is Player) { playerOnly(sender); return true }
                 AdminSetupMenuManager.openDashboard(sender)
             }
+
+            "invlock", "backpack" -> handleInvLockCommand(sender, args)
 
             "sale", "sales" -> handleSaleCommand(sender, args)
 
@@ -289,7 +292,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     " | Cash: $c | Bank: $b | Police: $phase"
                 } else ""
                 sender.sendMessage(
-                    Component.text("[NorthCityDialog v4.6.0] ", accent)
+                    Component.text("[NorthCityDialog v4.7.0] ", accent)
                         .append(Component.text("Day $day | NPCs: ${NpcLifeManager.count()} | Nodes: ${WaypointGraph.count()} | Vault: ${MoneyHook.isVaultConnected()}$extra", NamedTextColor.GRAY))
                 )
             }
@@ -297,7 +300,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
             else -> {
                 sender.sendMessage(
                     Component.text("Usage: ", accent)
-                        .append(Component.text("/ncdialog <setup|test|start|say|sale|rank|atm|bank|cinematic|reset|intro|db|customer|phone|map|stash|meetup|supplier|dealer|shop|eco|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>", NamedTextColor.WHITE))
+                        .append(Component.text("/ncdialog <setup|invlock|test|start|say|sale|rank|atm|bank|cinematic|reset|intro|db|customer|phone|map|stash|meetup|supplier|dealer|shop|eco|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>", NamedTextColor.WHITE))
                 )
             }
         }
@@ -619,6 +622,46 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 )
             }
             else -> sender.sendMessage(Component.text("Usage: /ncdialog customer <spawnfancy|link|unlink|links|interact|spawn|unlock|remove|list>", NamedTextColor.YELLOW))
+        }
+    }
+
+    private fun handleInvLockCommand(sender: CommandSender, args: Array<out String>) {
+        when (args.getOrNull(1)?.lowercase()) {
+            "status" -> {
+                val target = if (args.size >= 3) Bukkit.getPlayerExact(args[2]) else (sender as? Player)
+                if (target == null) { sender.sendMessage(Component.text("Specify an online player.", NamedTextColor.RED)); return }
+                val extra = InventoryLockManager.getUnlockedExtraSlots(target.uniqueId)
+                val locked = 27 - extra
+                val active = InventoryLockManager.shouldEnforceLock(target)
+                sender.sendMessage(
+                    Component.text("[Inventory Lock] ", accent, TextDecoration.BOLD)
+                        .append(Component.text("${target.name}: Active=$active | Hotbar=9 | Unlocked Backpack=$extra/27 | Locked=$locked", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+                )
+            }
+            "slots" -> {
+                if (args.size < 4) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog invlock slots <player> <0..27>", NamedTextColor.YELLOW))
+                    return
+                }
+                val target = Bukkit.getPlayerExact(args[2]) ?: run { notOnline(sender, args[2]); return }
+                val count = args[3].toIntOrNull()?.coerceIn(0, 27) ?: run {
+                    sender.sendMessage(Component.text("Enter a number between 0 and 27.", NamedTextColor.RED))
+                    return
+                }
+                InventoryLockManager.setUnlockedExtraSlots(target, count)
+                sender.sendMessage(Component.text("[Inventory Lock] Set ${target.name}'s unlocked backpack slots to $count/27!", NamedTextColor.GREEN))
+            }
+            "refresh" -> {
+                val target = if (args.size >= 3) Bukkit.getPlayerExact(args[2]) else (sender as? Player)
+                if (target != null) {
+                    InventoryLockManager.enforce(target)
+                    sender.sendMessage(Component.text("[Inventory Lock] Refreshed locked slots for ${target.name}.", NamedTextColor.GREEN))
+                } else {
+                    for (p in Bukkit.getOnlinePlayers()) InventoryLockManager.enforce(p)
+                    sender.sendMessage(Component.text("[Inventory Lock] Refreshed locked slots for all online players.", NamedTextColor.GREEN))
+                }
+            }
+            else -> sender.sendMessage(Component.text("Usage: /ncdialog invlock <status|slots|refresh> ...", NamedTextColor.YELLOW))
         }
     }
 
@@ -1818,7 +1861,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
         args: Array<out String>
     ): MutableList<String> {
         return when (args.size) {
-            1 -> listOf("setup", "test", "start", "say", "sale", "rank", "atm", "bank", "cinematic", "reset", "intro", "db", "customer", "phone", "map", "stash", "meetup", "supplier", "dealer", "shop", "eco", "catalog", "item", "plant", "quest", "farm", "machine", "job", "prop", "node", "npc", "trust", "time", "police", "moneyfx", "close", "list", "reload", "status")
+            1 -> listOf("setup", "invlock", "test", "start", "say", "sale", "rank", "atm", "bank", "cinematic", "reset", "intro", "db", "customer", "phone", "map", "stash", "meetup", "supplier", "dealer", "shop", "eco", "catalog", "item", "plant", "quest", "farm", "machine", "job", "prop", "node", "npc", "trust", "time", "police", "moneyfx", "close", "list", "reload", "status")
                 .filter { it.startsWith(args[0], ignoreCase = true) }
                 .toMutableList()
             2 -> when (args[0].lowercase()) {
@@ -1832,6 +1875,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 "reset", "wipe" -> Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[1], true) }.toMutableList()
                 "intro" -> listOf("start", "done", "reset", "status").filter { it.startsWith(args[1], true) }.toMutableList()
                 "db", "database" -> listOf("status", "migrate").filter { it.startsWith(args[1], true) }.toMutableList()
+                "invlock", "backpack" -> listOf("status", "slots", "refresh").filter { it.startsWith(args[1], true) }.toMutableList()
                 "sale", "sales" -> listOf("open", "spawnfancy", "link", "unlink", "links").filter { it.startsWith(args[1], true) }.toMutableList()
                 "customer", "customers" -> listOf("region", "walktest", "interact", "spawnfancy", "link", "unlink", "links", "spawn", "unlock", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "phone" -> listOf("open", "give", "testorder").filter { it.startsWith(args[1], true) }.toMutableList()
