@@ -416,7 +416,7 @@ object SupplierManager : Listener {
         val st = stashes.values.firstOrNull {
             it.worldName.equals(b.world.name, ignoreCase = true) && it.x == b.x && it.y == b.y && it.z == b.z
         } ?: return
-        if (!event.com.northcity.dialog.util.AdminPermissions.isAdmin(player, com.northcity.dialog.util.AdminPermissions.WORLD)) {
+        if (!com.northcity.dialog.util.AdminPermissions.isAdmin(event.player, com.northcity.dialog.util.AdminPermissions.WORLD)) {
             event.isCancelled = true
             event.player.sendMessage(Component.text("[Stash] This Dead-Drop Stash cannot be broken!", RED))
             return
@@ -748,7 +748,7 @@ object SupplierManager : Listener {
         } ?: return
 
         if (event.action == Action.LEFT_CLICK_BLOCK) {
-            if (event.com.northcity.dialog.util.AdminPermissions.isAdmin(player, com.northcity.dialog.util.AdminPermissions.WORLD) && event.player.isSneaking) {
+            if (com.northcity.dialog.util.AdminPermissions.isAdmin(event.player, com.northcity.dialog.util.AdminPermissions.WORLD) && event.player.isSneaking) {
                 event.isCancelled = true
                 removeStash(matchedStash.id)
                 event.player.sendMessage(Component.text("[Wall Stash] Removed stash '${matchedStash.id}'.", NamedTextColor.YELLOW))

@@ -193,7 +193,7 @@ object PoliceWantedManager : Listener {
         }
     }
 
-    fun spawnTestCop(location: Location, name: String = "Officer Marcus", skin: String = ""): ManagedFancyNpc =
+    fun spawnTestCop(location: Location, name: String = "Sgt. Dante Morales", skin: String = "nc_cop_dante.png"): ManagedFancyNpc =
         spawnCopFancyNpc(location, name, isTemporaryBackup = false, skin = skin)
 
     private fun spawnCopFancyNpc(location: Location, name: String, isTemporaryBackup: Boolean, skin: String = ""): ManagedFancyNpc {
@@ -208,7 +208,7 @@ object PoliceWantedManager : Listener {
             miniMessageName = "<#56B4FF><bold>★ $name",
             jobId = "cop",
             location = location,
-            skin = skin,
+            skin = skin.ifBlank { com.northcity.dialog.npc.CityRosterBatch1.POLICE_SKINS[copCounter % com.northcity.dialog.npc.CityRosterBatch1.POLICE_SKINS.size] },
             stealable = !isTemporaryBackup,
             turnToPlayer = false
         )

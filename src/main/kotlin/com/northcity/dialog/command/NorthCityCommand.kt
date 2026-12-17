@@ -292,7 +292,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     " | Cash: $c | Bank: $b | Police: $phase"
                 } else ""
                 sender.sendMessage(
-                    Component.text("[NorthCityDialog v4.8.0] ", accent)
+                    Component.text("[NorthCityDialog v4.9.0] ", accent)
                         .append(Component.text("Day $day | NPCs: ${NpcLifeManager.count()} | Nodes: ${WaypointGraph.count()} | Vault: ${MoneyHook.isVaultConnected()}$extra", NamedTextColor.GRAY))
                 )
             }
@@ -1762,6 +1762,12 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     sender.sendMessage(Component.text("Unknown NPC profile '${args[2]}'.", NamedTextColor.RED))
                 }
             }
+            "installbatch1" -> {
+                com.northcity.dialog.npc.CityRosterBatch1.ensureBatch1Installed(plugin, forceReinstall = true)
+                DialogueRegistry.loadAll(plugin)
+                NpcLifeManager.reload(plugin)
+                sender.sendMessage(Component.text("[NorthCity Roster] Cleaned legacy test NPCs & installed Batch 1 (10 Citizens + 3 Police Officers + 13 Dialogues + 13 Skins)!", NamedTextColor.GREEN))
+            }
             "list" -> {
                 val day = NpcLifeManager.currentInGameDay()
                 val all = NpcLifeManager.allProfiles()
@@ -1873,7 +1879,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
             2 -> when (args[0].lowercase()) {
                 "start", "say", "close", "trust" -> Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[1], true) }.toMutableList()
                 "police" -> listOf("investigating", "arrest", "dead", "clear").filter { it.startsWith(args[1], true) }.toMutableList()
-                "npc" -> listOf("spawn", "create", "region", "list", "info", "respawn").filter { it.startsWith(args[1], true) }.toMutableList()
+                "npc" -> listOf("spawn", "create", "region", "installbatch1", "list", "info", "respawn").filter { it.startsWith(args[1], true) }.toMutableList()
                 "rank", "xp" -> listOf("get", "set", "addxp", "unlocks", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "atm" -> listOf("add", "remove", "list", "open").filter { it.startsWith(args[1], true) }.toMutableList()
                 "bank" -> listOf("open").filter { it.startsWith(args[1], true) }.toMutableList()

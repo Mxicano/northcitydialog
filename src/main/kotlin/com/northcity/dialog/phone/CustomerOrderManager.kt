@@ -995,7 +995,7 @@ object CustomerOrderManager : Listener {
         val cust = if (!customerId.isNullOrBlank()) {
             getCustomer(customerId)
         } else {
-            getCustomer("dr_lena") ?: allCustomers().firstOrNull()
+            getCustomer("dr_nadia") ?: allCustomers().firstOrNull()
         } ?: return null
 
         unlockCustomer(player.uniqueId, cust.id)
@@ -1853,13 +1853,95 @@ object CustomerOrderManager : Listener {
             living-status: "LUXURY"
             favorite-strain: "granddaddy_purple"
             preferred-effects: ["Sedating", "Calming"]
-          dr_lena:
-            name: "Dr. Lena Vance"
+          dr_nadia:
+            name: "Dr. Nadia Karim"
             district: "North City Hospital"
             region-id: "hospital"
-            life-npc-id: "dr_lena"
+            life-npc-id: "dr_nadia"
+            skin: "nc_dr_nadia.png"
             living-status: "UPPER"
             favorite-strain: "og_kush"
             preferred-effects: ["Calming", "Refreshing"]
+          nurse_omar:
+            name: "Nurse Omar Haddad"
+            district: "North City Hospital"
+            region-id: "hospital"
+            life-npc-id: "nurse_omar"
+            skin: "nc_nurse_omar.png"
+            living-status: "MIDDLE"
+            favorite-strain: "sour_diesel"
+            preferred-effects: ["Energizing", "Refreshing"]
+          mech_victor:
+            name: "Victor Russo"
+            district: "Docks Garage"
+            region-id: "docks"
+            life-npc-id: "mech_victor"
+            skin: "nc_mech_victor.png"
+            living-status: "MIDDLE"
+            favorite-strain: "green_crack"
+            preferred-effects: ["Energizing", "Athletic"]
+          chef_mateo:
+            name: "Chef Mateo Cruz"
+            district: "Downtown Bistro"
+            region-id: "downtown"
+            life-npc-id: "chef_mateo"
+            skin: "nc_chef_mateo.png"
+            living-status: "UPPER"
+            favorite-strain: "sour_diesel"
+            preferred-effects: ["Spicy", "Calorie-Dense"]
+          barista_chloe:
+            name: "Chloe Bennett"
+            district: "Northtown Cafe"
+            region-id: "northtown"
+            life-npc-id: "barista_chloe"
+            skin: "nc_barista_chloe.png"
+            living-status: "MIDDLE"
+            favorite-strain: "og_kush"
+            preferred-effects: ["Calming", "Energizing"]
+          banker_arthur:
+            name: "Arthur Sterling"
+            district: "Uptown Financial"
+            region-id: "uptown"
+            life-npc-id: "banker_arthur"
+            skin: "nc_banker_arthur.png"
+            living-status: "LUXURY"
+            favorite-strain: "granddaddy_purple"
+            preferred-effects: ["Sedating", "Thought-Provoking"]
+          lawyer_sofia:
+            name: "Sofia Al-Mansoor"
+            district: "Downtown Chambers"
+            region-id: "downtown"
+            life-npc-id: "lawyer_sofia"
+            skin: "nc_lawyer_sofia.png"
+            living-status: "LUXURY"
+            favorite-strain: "granddaddy_purple"
+            preferred-effects: ["Calming", "Bright-Eyed"]
+          courier_devon:
+            name: "Devon Brooks"
+            district: "Westville Express"
+            region-id: "westville"
+            life-npc-id: "courier_devon"
+            skin: "nc_courier_devon.png"
+            living-status: "LOW"
+            favorite-strain: "green_crack"
+            preferred-effects: ["Athletic", "Sneaky"]
+          janitor_hank:
+            name: "Hank Kowalski"
+            district: "Motel Strip"
+            region-id: "motel_strip"
+            life-npc-id: "janitor_hank"
+            skin: "nc_janitor_hank.png"
+            living-status: "LOW"
+            favorite-strain: "og_kush"
+            preferred-effects: ["Calming", "Foggy"]
+          dj_zara:
+            name: "Zara Novak"
+            district: "Suburbia Lounge"
+            region-id: "suburbia"
+            life-npc-id: "dj_zara"
+            skin: "nc_dj_zara.png"
+            living-status: "UPPER"
+            favorite-strain: "granddaddy_purple"
+            preferred-effects: ["Tropic Thunder", "Bright-Eyed"]
     """.trimIndent() + "\n"
 }

@@ -124,6 +124,7 @@ object FancyNpcsHook : Listener {
         this.plugin = plugin
         this.linksFile = File(plugin.dataFolder, "fancy_npcs_links.yml")
         loadLinks()
+        com.northcity.dialog.npc.CityRosterBatch1.extractSkinsToFancyNpcs(plugin)
 
         if (!isAvailable()) {
             plugin.logger.warning("[FancyNpcsHook] FancyNpcs plugin is NOT installed! Install FancyNpcs so all North City NPCs can spawn with human skins.")

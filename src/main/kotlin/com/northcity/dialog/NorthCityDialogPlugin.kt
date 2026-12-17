@@ -113,7 +113,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         getCommand("map")?.setExecutor(MapShortcutCommand())
 
         logger.info(
-            "NorthCityDialog v4.8.0 enabled! Shops: ${ShopManager.shopCount()} | Dealers: ${DealerManager.dealerCount()} (5-slot) | " +
+            "NorthCityDialog v4.9.0 enabled! Shops: ${ShopManager.shopCount()} | Dealers: ${DealerManager.dealerCount()} (5-slot) | " +
                 "Stashes: ${SupplierManager.stashCount()} | Meetups: ${SupplierManager.meetupSpotCount()} | " +
                 "DB: ${DatabaseManager.engineLabel()} | Vault: ${MoneyHook.isVaultConnected()} | FancyNpcs: ${FancyNpcsHook.isAvailable()} (hook=${FancyNpcsHook.isEventHooked()}) | WorldGuard: ${WorldGuardHook.isAvailable()} | PAPI: $papiRegistered"
         )

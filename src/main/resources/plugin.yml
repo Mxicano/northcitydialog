@@ -1,5 +1,5 @@
 name: NorthCityDialog
-version: 4.8.0
+version: 4.9.0
 main: com.northcity.dialog.NorthCityDialogPlugin
 api-version: '1.21'
 author: NorthCity

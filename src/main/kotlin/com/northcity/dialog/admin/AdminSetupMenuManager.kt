@@ -253,7 +253,7 @@ object AdminSetupMenuManager : Listener {
                 Material.BELL, 8, "Life NPCs, Cops & Homeless",
                 "$lifeNpcs Scheduled NPC Profile(s)",
                 lifeNpcs >= 1,
-                "Assign WorldGuard regions to Dr. Lena (Hospital), Sewer Tech & Patrol Cops, or spawn Cops / Homeless NPCs at your location."
+                "Assign WorldGuard regions to Dr. Nadia (Hospital), Sewer Tech & Patrol Cops, or spawn Cops / Homeless NPCs at your location."
             )
         )
         holder.slotActionMap[22] = "open:LIFE_NPCS"
@@ -298,7 +298,7 @@ object AdminSetupMenuManager : Listener {
             card(
                 Material.CLOCK,
                 "Quick Test: Walking Meetup",
-                "Test Dr. Lena / Customer Walk Now",
+                "Test Dr. Nadia / Customer Walk Now",
                 BLUE,
                 "Creates & schedules an instant order so you can watch the customer walk on foot from their job/home to a random meetup spot in their region!"
             )
@@ -743,7 +743,7 @@ object AdminSetupMenuManager : Listener {
         inv.setItem(47, card(Material.CHAIN, "Quick Fix: Auto-Link Nodes (24m)", "Connect Nearby Streets", BLUE, "Connects all waypoint nodes within 24 blocks."))
         holder.slotActionMap[47] = "node:autolink_24"
 
-        inv.setItem(51, card(Material.CLOCK, "Run Live Walking Meetup Test", "Watch Customer Walk Now", GREEN, "Triggers an instant order with Dr. Lena (or first customer) to verify street walking live!"))
+        inv.setItem(51, card(Material.CLOCK, "Run Live Walking Meetup Test", "Watch Customer Walk Now", GREEN, "Triggers an instant order with Dr. Nadia (or first customer) to verify street walking live!"))
         holder.slotActionMap[51] = "action:walk_test_default"
 
         addNavFooter(inv, holder)
@@ -974,7 +974,7 @@ object AdminSetupMenuManager : Listener {
                 openLifeNpcsScreen(player)
             }
             action == "quick_npc:cop" -> {
-                PoliceWantedManager.spawnTestCop(player.location, "Officer Marcus")
+                PoliceWantedManager.spawnTestCop(player.location, "Sgt. Dante Morales", "nc_cop_dante.png")
                 playClick(player, 1.35f)
                 player.sendMessage(Component.text("[Setup] Spawned FancyNpc Patrol Cop here!", BLUE))
             }
