@@ -101,7 +101,10 @@ data class PhoneConfig(
     val openOnSneakSwapHand: Boolean = true,
     val customerOrderIntervalSeconds: Int = 60,
     val supplierMeetupDurationSeconds: Int = 180,
-    val dealerRequireAssignedCustomers: Boolean = true
+    val dealerRequireAssignedCustomers: Boolean = true,
+    val meetupWalkSpeedBpt: Double = 0.20,
+    val meetupGraceTicks: Long = 600L,
+    val allowWgFallbackSpot: Boolean = true
 )
 
 data class SalesConfig(
@@ -364,7 +367,10 @@ object DialogConfig {
             openOnSneakSwapHand = yaml.getBoolean("phone.open-on-sneak-swap-hand", true),
             customerOrderIntervalSeconds = yaml.getInt("phone.customer-order-interval-seconds", 60).coerceIn(15, 600),
             supplierMeetupDurationSeconds = yaml.getInt("phone.supplier-meetup-duration-seconds", 180).coerceIn(30, 900),
-            dealerRequireAssignedCustomers = yaml.getBoolean("phone.dealer-require-assigned-customers", true)
+            dealerRequireAssignedCustomers = yaml.getBoolean("phone.dealer-require-assigned-customers", true),
+            meetupWalkSpeedBpt = yaml.getDouble("phone.meetup-walk-speed-bpt", 0.20).coerceIn(0.08, 0.45),
+            meetupGraceTicks = yaml.getLong("phone.meetup-grace-ticks", 600L).coerceIn(100L, 4000L),
+            allowWgFallbackSpot = yaml.getBoolean("phone.allow-wg-fallback-spot", true)
         )
 
         sales = SalesConfig(
@@ -494,7 +500,7 @@ object DialogConfig {
 
     private val DEFAULT_YAML = """
         # ============================================
-        # NorthCityDialog v4.2 Configuration (Paper 1.21.4)
+        # NorthCityDialog v4.6 Configuration (Paper 1.21.4)
         # Reload live in-game via: /ncdialog reload
         # ============================================
         hud:
@@ -563,6 +569,12 @@ object DialogConfig {
           supplier-meetup-duration-seconds: 180
           # Dealers sell passively to customers assigned via Phone -> Dealers App
           dealer-require-assigned-customers: true
+          # Walking speed (blocks/tick) for customers heading to scheduled meetups (0.20 = ~4 blocks/sec)
+          meetup-walk-speed-bpt: 0.20
+          # Extra ticks grace after period ends so NPCs with long walks never cause missed deals
+          meetup-grace-ticks: 600
+          # If a customer's WorldGuard region has zero placed meetup spots, sample a safe walkable block inside that region
+          allow-wg-fallback-spot: true
 
         # Street Sales (Baggies & Jars -> Citizens) + Hireable Dealers (Benji, Molly, Brad, Jane)
         sales:

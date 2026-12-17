@@ -35,11 +35,20 @@ data class CustomerProfile(
     val district: String,
     val status: LivingStatus,
     val favoriteStrain: StrainType,
-    val preferredEffects: List<String> = emptyList()
-)
+    val preferredEffects: List<String> = emptyList(),
+    val maxBudget: Double = status.maxBudget,
+    val skin: String = "",
+    val regionId: String = "",
+    val lifeNpcId: String? = null
+) {
+    fun effectiveRegionId(): String =
+        regionId.trim().lowercase().ifBlank {
+            district.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_")
+        }
+}
 
 data class PlayerProductEntry(
-    val productId: String, // e.g. "og_kush" OR "mix:og_kush:cuke"
+    val productId: String,
     val displayName: String,
     val baseStrain: StrainType,
     val isCustomMix: Boolean,
@@ -72,7 +81,7 @@ data class PhoneNotification(
     val body: String,
     val createdAtMs: Long = System.currentTimeMillis(),
     var read: Boolean = false,
-    val refId: String? = null // e.g. orderId, stashId, dealerId, supplierId
+    val refId: String? = null
 )
 
 enum class OrderState {
@@ -80,6 +89,13 @@ enum class OrderState {
     SCHEDULED,
     COMPLETED,
     EXPIRED
+}
+
+enum class MeetupWalkPhase {
+    WAITING_DEPART,
+    WALKING_TO_MEETUP,
+    ARRIVED,
+    WALKING_BACK
 }
 
 data class CustomerOrder(
@@ -96,14 +112,44 @@ data class CustomerOrder(
     val quantity: Int,
     val offerCash: Double,
     var askingPrice: Double = offerCash,
+    val maxBudget: Double = customerStatus.maxBudget,
     val createdDay: Long,
     var scheduledPeriod: DayPeriod? = null,
+    var targetMeetupTick: Long = -1L,
+    var departAtTick: Long = -1L,
+    var walkSpeedBpt: Double = 0.20,
+    var walkPhase: MeetupWalkPhase = MeetupWalkPhase.WAITING_DEPART,
+    var estimatedWalkSeconds: Int = 0,
+    var estimatedDistanceBlocks: Double = 0.0,
     var meetupSpotId: String? = null,
+    var meetupWorld: String = "",
+    var meetupX: Double = 0.0,
+    var meetupY: Double = 0.0,
+    var meetupZ: Double = 0.0,
+    var meetupLabel: String = "",
+    var originX: Double = 0.0,
+    var originY: Double = 0.0,
+    var originZ: Double = 0.0,
+    var walkStartedMs: Long = 0L,
+    var totalPathLength: Double = 0.0,
     var state: OrderState = OrderState.PENDING_SCHEDULE,
     var spawnedEntityUuid: UUID? = null,
     var holoUuid: UUID? = null,
+    var notifiedDeparted: Boolean = false,
     var notifiedArrival: Boolean = false
-)
+) {
+    fun meetupLocation(): Location? {
+        if (meetupWorld.isBlank()) return null
+        val w = Bukkit.getWorld(meetupWorld) ?: return null
+        return Location(w, meetupX, meetupY, meetupZ)
+    }
+
+    fun originLocation(): Location? {
+        if (meetupWorld.isBlank()) return null
+        val w = Bukkit.getWorld(meetupWorld) ?: return null
+        return Location(w, originX, originY, originZ)
+    }
+}
 
 data class DeadDropStash(
     val id: String,
@@ -129,7 +175,8 @@ data class MeetupSpot(
     val x: Double,
     val y: Double,
     val z: Double,
-    val yaw: Float
+    val yaw: Float,
+    val regionId: String = ""
 ) {
     fun toLocation(): Location? {
         val w = Bukkit.getWorld(worldName) ?: return null
@@ -140,7 +187,7 @@ data class MeetupSpot(
 data class MapPoi(
     val id: String,
     val label: String,
-    val category: String, // "shop", "dealer", "stash", "meetup", "landmark"
+    val category: String,
     val worldName: String,
     val x: Double,
     val y: Double,

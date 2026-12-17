@@ -7,6 +7,7 @@ import com.northcity.dialog.farming.FarmingItems
 import com.northcity.dialog.progression.RankManager
 import com.northcity.dialog.progression.StreetRank
 import com.northcity.dialog.session.DialogManager
+import com.northcity.dialog.session.DialogSession
 import com.northcity.dialog.session.MoneyEffectManager
 import com.northcity.dialog.steal.StealManager
 import com.northcity.dialog.util.SafeStorage
@@ -24,26 +25,27 @@ import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Display
-import org.bukkit.entity.EntityType
+import com.northcity.dialog.compat.FancyNpcsHook
+import com.northcity.dialog.compat.ManagedNpcRole
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.entity.TextDisplay
-import org.bukkit.entity.Villager
+import java.util.Locale
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
-import org.bukkit.event.entity.EntityDamageEvent
+
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryDragEvent
-import org.bukkit.event.player.PlayerInteractEntityEvent
-import org.bukkit.inventory.EquipmentSlot
+
+
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemFlag
 import org.bukkit.inventory.ItemStack
-import org.bukkit.persistence.PersistentDataType
+
 import org.bukkit.plugin.Plugin
 import org.bukkit.scheduler.BukkitTask
 import java.io.File
@@ -90,6 +92,7 @@ object ShopManager : Listener {
 
         loadShops()
         loadSpawnedNpcs()
+        FancyNpcsHook.onReady { materializeAllPersistedShops() }
         Bukkit.getPluginManager().registerEvents(this, plugin)
 
         holoTask = Bukkit.getScheduler().runTaskTimer(plugin, Runnable {
@@ -108,6 +111,7 @@ object ShopManager : Listener {
         holoTask = null
         saveSpawnedNpcs()
         for (npc in spawnedNpcs.values) {
+            FancyNpcsHook.removeManagedNpc(npc.fancyKey)
             npc.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
             npc.holoUuid = null
         }
@@ -125,47 +129,63 @@ object ShopManager : Listener {
     fun allSpawnedNpcs(): List<SpawnedShopNpc> = spawnedNpcs.values.toList()
     fun getShop(id: String?): ShopDefinition? = if (id.isNullOrBlank()) null else shops[id.trim().lowercase()]
 
-    fun isShopNpc(entity: LivingEntity): Boolean =
-        entity.persistentDataContainer.has(shopNpcKey, PersistentDataType.STRING)
+    fun isShopNpc(entity: LivingEntity): Boolean = false
 
-    fun getShopIdOf(entity: LivingEntity): String? =
-        entity.persistentDataContainer.get(shopNpcKey, PersistentDataType.STRING)
+    fun getShopIdOf(entity: LivingEntity): String? = null
 
     // ==========================================================
-    // 1. Spawning & Removing Persistent Shopkeeper NPCs
+    // 1. Spawning & Removing Persistent FancyNpcs Shopkeepers (Zero Villagers!)
     // ==========================================================
-    fun spawnShopNpc(location: Location, shopId: String, customName: String? = null): SpawnedShopNpc? {
+    fun spawnShopNpc(location: Location, shopId: String, customName: String? = null, customSkin: String? = null): SpawnedShopNpc? {
         val def = getShop(shopId) ?: return null
         val name = customName?.takeIf { it.isNotBlank() } ?: def.defaultNpcName
-
-        val villager = location.world.spawnEntity(location, EntityType.VILLAGER) as Villager
-        villager.profession = parseProfession(def.profession)
-        villager.villagerLevel = 5
-        villager.setAI(false)
-        villager.isSilent = true
-        villager.isInvulnerable = true
-        villager.isCollidable = false
-        villager.isPersistent = true
-        villager.removeWhenFarAway = false
-        villager.customName(Component.text(name, def.accentColor, TextDecoration.BOLD))
-        villager.isCustomNameVisible = false
-        villager.setRotation(location.yaw, 0f)
-        villager.persistentDataContainer.set(shopNpcKey, PersistentDataType.STRING, def.id)
+        val skin = customSkin?.takeIf { it.isNotBlank() } ?: def.skin
+        val fKey = "nc_shop_${def.id}_${location.blockX}_${location.blockZ}".replace("-", "n")
+        val uid = FancyNpcsHook.deterministicUuid(fKey)
 
         val record = SpawnedShopNpc(
-            entityUuid = villager.uniqueId,
+            entityUuid = uid,
+            fancyKey = fKey,
             shopId = def.id,
             displayName = name,
+            skin = skin,
             worldName = location.world.name,
             x = location.x,
             y = location.y,
             z = location.z,
             yaw = location.yaw
         )
+        materializeShopRecord(record, def)
         spawnedNpcs[record.entityUuid] = record
         spawnHologramFor(record, def)
         saveSpawnedNpcs()
         return record
+    }
+
+    private fun materializeAllPersistedShops() {
+        for (rec in spawnedNpcs.values) {
+            val def = shops[rec.shopId] ?: continue
+            materializeShopRecord(rec, def)
+            spawnHologramFor(rec, def)
+        }
+    }
+
+    private fun materializeShopRecord(rec: SpawnedShopNpc, def: ShopDefinition) {
+        val loc = rec.toLocation() ?: return
+        val hex = String.format(Locale.US, "#%06X", def.accentColor.value())
+        FancyNpcsHook.spawnManagedNpc(
+            key = rec.fancyKey,
+            role = ManagedNpcRole.SHOP,
+            refId = def.id,
+            displayName = rec.displayName,
+            miniMessageName = "<$hex><bold>${rec.displayName}",
+            jobId = "shopkeeper",
+            location = loc,
+            skin = rec.skin.ifBlank { def.skin },
+            stealable = false,
+            turnToPlayer = true,
+            fixedUuid = rec.entityUuid
+        )
     }
 
     fun removeNearestShopNpc(origin: Location, maxRadius: Double = 5.0): SpawnedShopNpc? {
@@ -183,23 +203,10 @@ object ShopManager : Listener {
         }
         val target = best ?: return null
         spawnedNpcs.remove(target.entityUuid)
-        Bukkit.getEntity(target.entityUuid)?.remove()
+        FancyNpcsHook.removeManagedNpc(target.fancyKey)
         target.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
         saveSpawnedNpcs()
         return target
-    }
-
-    private fun parseProfession(raw: String): Villager.Profession {
-        return when (raw.trim().uppercase()) {
-            "FARMER" -> Villager.Profession.FARMER
-            "TOOLSMITH" -> Villager.Profession.TOOLSMITH
-            "WEAPONSMITH" -> Villager.Profession.WEAPONSMITH
-            "CLERIC" -> Villager.Profession.CLERIC
-            "CARTOGRAPHER" -> Villager.Profession.CARTOGRAPHER
-            "BUTCHER" -> Villager.Profession.BUTCHER
-            "ARMORER" -> Villager.Profession.ARMORER
-            else -> Villager.Profession.LIBRARIAN
-        }
     }
 
     private fun ensureShopHolograms() {
@@ -207,9 +214,7 @@ object ShopManager : Listener {
             val def = shops[rec.shopId] ?: continue
             val loc = rec.toLocation() ?: continue
             if (!loc.world.isChunkLoaded(loc.blockX shr 4, loc.blockZ shr 4)) continue
-
-            val entity = Bukkit.getEntity(rec.entityUuid) as? LivingEntity
-            if (entity == null || !entity.isValid) continue
+            if (FancyNpcsHook.getManagedByKey(rec.fancyKey) == null) continue
 
             val existingHolo = rec.holoUuid?.let { Bukkit.getEntity(it) as? TextDisplay }
             if (existingHolo == null || !existingHolo.isValid) {
@@ -396,26 +401,42 @@ object ShopManager : Listener {
     // ==========================================================
     // 3. Events: Right-Click Shop NPC, Purchase Checkout & Protection
     // ==========================================================
-    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
-    fun onShopNpcInteract(event: PlayerInteractEntityEvent) {
-        if (event.hand != EquipmentSlot.HAND) return
-        val living = event.rightClicked as? LivingEntity ?: return
-        val shopId = getShopIdOf(living) ?: return
-        val player = event.player
-        if (StealManager.isStealing(player.uniqueId) || DialogManager.get(player.uniqueId) != null) return
+    fun openShopDialog(player: Player, shopId: String, originLoc: Location = player.location): Boolean {
+        if (!DialogConfig.shops.enabled) return false
+        val def = getShop(shopId) ?: return false
+        if (StealManager.isStealing(player.uniqueId) || DialogManager.get(player.uniqueId) != null) return false
 
-        event.isCancelled = true
-        com.northcity.dialog.npc.NpcVoiceManager.speak(player, com.northcity.dialog.npc.NpcVoiceType.SHOPKEEPER, shopId, living.location)
-        openShop(player, shopId, 0, playOpenSound = true)
-    }
-
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    fun onShopNpcDamage(event: EntityDamageEvent) {
-        val living = event.entity as? LivingEntity ?: return
-        if (isShopNpc(living)) {
-            event.isCancelled = true
+        com.northcity.dialog.npc.NpcVoiceManager.speak(player, com.northcity.dialog.npc.NpcVoiceType.SHOPKEEPER, shopId, originLoc)
+        val greeting = when (def.id) {
+            "hardware" -> "Welcome to Dan's Hardware! Need pots, grow tents, soil, trimmers, or sprinklers? Got the best gear in North City."
+            "gasmart" -> "Hey there, welcome to Gas-Mart! Stocked up on Cuke, Energy Drinks, snacks, and every mixer ingredient you need."
+            "shredshack" -> "Sup rider! Welcome to Shred Shack — looking for a faster board to cruise the streets?"
+            "stans" -> "Keep your voice down... You looking for protection? Everything at Stan's is strictly off the books."
+            "oscar" -> "Welcome to the Warehouse. High-grade lab equipment and precursors — only for serious operators."
+            else -> "Welcome to ${def.title}! Take a look at what we've got in stock today."
         }
+        val theme = DialogConfig.themeForSpeaker(def.defaultNpcName)
+        val session = DialogSession(
+            player = player,
+            theme = theme,
+            rawSpeakerName = def.defaultNpcName,
+            rawText = greeting,
+            rawOptions = listOf(
+                "Browse ${def.title}",
+                "Leave (Nevermind)"
+            ),
+            origin = player.location.clone(),
+            onSelectOption = { idx ->
+                if (idx == 0) openShop(player, def.id, 0, playOpenSound = true)
+            },
+            onAdvance = {},
+            onCancel = {}
+        )
+        DialogManager.start(session)
+        return true
     }
+
+
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onShopMenuClick(event: InventoryClickEvent) {
@@ -547,7 +568,7 @@ object ShopManager : Listener {
             val npcName = sec.getString("npc-name") ?: title
             val subtitle = sec.getString("subtitle") ?: "North City Shop"
             val accent = DialogConfig.parseHex(sec.getString("accent-color"), 0xFCC860)
-            val prof = sec.getString("profession") ?: "LIBRARIAN"
+            val skin = sec.getString("skin") ?: ""
 
             val itemList = mutableListOf<ShopItemEntry>()
             for (rawMap in sec.getMapList("items")) {
@@ -560,24 +581,26 @@ object ShopManager : Listener {
                 itemList.add(ShopItemEntry(cid, price.coerceAtLeast(0.0), stackable, note, explicitRank))
             }
 
-            shops[id] = ShopDefinition(id, title, npcName, subtitle, accent, prof, itemList)
+            shops[id] = ShopDefinition(id, title, npcName, subtitle, accent, skin, itemList)
         }
     }
 
     private fun loadSpawnedNpcs() {
         spawnedNpcs.clear()
-        if (!npcsFile.exists()) return
-        val yaml = YamlConfiguration.loadConfiguration(npcsFile)
+        val yaml = SafeStorage.loadYaml(npcsFile)
         val sec = yaml.getConfigurationSection("npcs") ?: return
         for (uidStr in sec.getKeys(false)) {
             val uid = runCatching { UUID.fromString(uidStr) }.getOrNull() ?: continue
             val s = sec.getConfigurationSection(uidStr) ?: continue
             val shopId = s.getString("shop-id")?.lowercase() ?: continue
             val worldName = s.getString("world") ?: continue
+            val fKey = s.getString("fancy-key") ?: "nc_shop_${shopId}_${s.getDouble("x").toInt()}_${s.getDouble("z").toInt()}".replace("-", "n")
             spawnedNpcs[uid] = SpawnedShopNpc(
                 entityUuid = uid,
+                fancyKey = fKey,
                 shopId = shopId,
                 displayName = s.getString("name") ?: shopId,
+                skin = s.getString("skin") ?: "",
                 worldName = worldName,
                 x = s.getDouble("x"),
                 y = s.getDouble("y"),
@@ -591,8 +614,10 @@ object ShopManager : Listener {
         val yaml = YamlConfiguration()
         for ((uid, rec) in spawnedNpcs) {
             val p = "npcs.$uid"
+            yaml.set("$p.fancy-key", rec.fancyKey)
             yaml.set("$p.shop-id", rec.shopId)
             yaml.set("$p.name", rec.displayName)
+            yaml.set("$p.skin", rec.skin)
             yaml.set("$p.world", rec.worldName)
             yaml.set("$p.x", rec.x)
             yaml.set("$p.y", rec.y)

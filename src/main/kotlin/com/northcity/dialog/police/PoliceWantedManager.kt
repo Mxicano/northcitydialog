@@ -1,9 +1,13 @@
 package com.northcity.dialog.police
 
+import com.northcity.dialog.compat.FancyNpcsHook
+import com.northcity.dialog.compat.ManagedFancyNpc
+import com.northcity.dialog.compat.ManagedNpcRole
 import com.northcity.dialog.config.DialogConfig
 import com.northcity.dialog.npc.NpcLifeManager
+import com.northcity.dialog.npc.NpcVoiceManager
+import com.northcity.dialog.npc.NpcVoiceType
 import com.northcity.dialog.npc.WaypointGraph
-import com.northcity.dialog.steal.StealManager
 import net.kyori.adventure.bossbar.BossBar
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.sound.Sound
@@ -12,30 +16,20 @@ import net.kyori.adventure.text.format.NamedTextColor
 import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.format.TextDecoration
 import org.bukkit.Bukkit
-import org.bukkit.Color
 import org.bukkit.Location
-import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.Particle
-import org.bukkit.entity.EntityType
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
-import org.bukkit.entity.Villager
 import org.bukkit.event.EventHandler
-import org.bukkit.event.EventPriority
 import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
-import org.bukkit.event.entity.EntityDamageByEntityEvent
 import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.player.PlayerQuitEvent
-import org.bukkit.inventory.ItemStack
-import org.bukkit.inventory.meta.LeatherArmorMeta
-import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import org.bukkit.potion.PotionEffect
 import org.bukkit.potion.PotionEffectType
 import org.bukkit.scheduler.BukkitTask
-import org.bukkit.util.Vector
 import java.util.Random
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -71,14 +65,15 @@ private data class WantedState(
     var targetCopCount: Int,
     var spottedByCop: Boolean = false,
     var lastKnownLoc: Location,
-    val assignedCops: MutableSet<UUID> = linkedSetOf(),
-    val temporaryBackupCops: MutableSet<UUID> = linkedSetOf()
+    val assignedCopKeys: MutableSet<String> = linkedSetOf(),
+    val temporaryBackupKeys: MutableSet<String> = linkedSetOf()
 )
 
 object PoliceWantedManager : Listener {
     private val wantedStates = ConcurrentHashMap<UUID, WantedState>()
-    private val copWeaponCooldown = ConcurrentHashMap<UUID, Long>()
+    private val copWeaponCooldown = ConcurrentHashMap<String, Long>()
     private val rng = Random()
+    private var copCounter = 0
 
     private val BACKUP_COP_NAMES = listOf(
         "Officer Miller", "Officer Reed", "Officer Cole", "Officer Grant", "Officer Brooks",
@@ -124,184 +119,187 @@ object PoliceWantedManager : Listener {
         }
     }
 
-    fun isCop(entity: LivingEntity): Boolean {
-        val role = entity.persistentDataContainer.get(roleKey, PersistentDataType.STRING)
-        if (role.equals("cop", ignoreCase = true)) return true
-        val customName = entity.customName()
-        if (customName != null) {
-            val plain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(customName)
-            if (plain.contains("Officer", ignoreCase = true) || plain.contains("Police", ignoreCase = true)) {
-                return true
-            }
-        }
-        return false
-    }
+    fun isCop(entity: LivingEntity): Boolean = false // Zero Villagers — all Cops are FancyNpcs!
 
-    fun isCopBusy(copUuid: UUID): Boolean =
-        wantedStates.values.any { copUuid in it.assignedCops }
-
-    fun onCopKilled(copUuid: UUID) {
-        for (state in wantedStates.values) {
-            state.assignedCops.remove(copUuid)
-            state.temporaryBackupCops.remove(copUuid)
-        }
-        copWeaponCooldown.remove(copUuid)
-    }
+    fun isCopBusy(copKey: String): Boolean =
+        wantedStates.values.any { copKey in it.assignedCopKeys }
 
     fun getPhase(uuid: UUID): WantedPhase = wantedStates[uuid]?.phase ?: WantedPhase.NONE
 
-    fun isSpottedByCop(uuid: UUID): Boolean = wantedStates[uuid]?.spottedByCop == true
-
-    private fun targetCountForPhase(phase: WantedPhase): Int {
-        val cfg = DialogConfig.police
-        return when (phase) {
-            WantedPhase.NONE -> 0
-            WantedPhase.INVESTIGATING -> {
-                val min = cfg.investigatingMinCops
-                val max = cfg.investigatingMaxCops.coerceAtLeast(min)
-                if (min == max) min else min + rng.nextInt(max - min + 1)
+    fun triggerInvestigating(player: Player) {
+        val current = getPhase(player.uniqueId)
+        if (current == WantedPhase.NONE) {
+            setPhase(player, WantedPhase.INVESTIGATING, announce = true)
+        } else {
+            wantedStates[player.uniqueId]?.let { st ->
+                st.remainingTicks = st.maxTicks
+                st.lastKnownLoc = player.location.clone()
             }
-            WantedPhase.UNDER_ARREST -> cfg.underArrestCops
-            WantedPhase.WANTED_DEAD_OR_ALIVE -> cfg.deadOrAliveCops
         }
     }
 
-    fun setPhase(player: Player, newPhase: WantedPhase, announce: Boolean = true) {
-        if (!DialogConfig.police.enabled && newPhase != WantedPhase.NONE) return
-        if (newPhase == WantedPhase.NONE) {
+    fun setPhase(player: Player, phase: WantedPhase, announce: Boolean = true) {
+        if (!DialogConfig.police.enabled) return
+        if (phase == WantedPhase.NONE) {
             clearWanted(player, silent = !announce)
             return
         }
 
         val uuid = player.uniqueId
-        val dur = newPhase.durationTicks().coerceAtLeast(20)
-        val desiredCops = targetCountForPhase(newPhase)
-        val existing = wantedStates[uuid]
+        val duration = phase.durationTicks().coerceAtLeast(20)
+        val count = targetCountForPhase(phase)
 
-        if (existing != null) {
-            val escalated = newPhase.ordinal > existing.phase.ordinal
-            existing.phase = newPhase
-            existing.maxTicks = dur
-            existing.remainingTicks = dur
-            existing.targetCopCount = desiredCops
+        val existing = wantedStates[uuid]
+        val state = if (existing != null) {
+            existing.phase = phase
+            existing.maxTicks = duration
+            existing.remainingTicks = duration
+            existing.targetCopCount = count
             existing.lastKnownLoc = player.location.clone()
-            existing.bossBar.color(newPhase.barColor)
-            existing.bossBar.progress(1.0f)
-            ensurePhaseUnitsDispatched(player, existing)
-            updateBarTitle(existing)
-            if (announce && escalated) {
-                playPhaseAlert(player, newPhase)
-            }
-            return
+            existing.bossBar.color(phase.barColor)
+            existing
+        } else {
+            val bar = BossBar.bossBar(
+                buildTitle(phase, duration / 20, count, false),
+                1.0f,
+                phase.barColor,
+                BossBar.Overlay.PROGRESS
+            )
+            player.showBossBar(bar)
+            val created = WantedState(phase, duration, duration, bar, count, false, player.location.clone())
+            wantedStates[uuid] = created
+            created
         }
 
-        val bar = BossBar.bossBar(
-            buildTitle(newPhase, dur / 20, desiredCops, false),
-            1.0f,
-            newPhase.barColor,
-            BossBar.Overlay.PROGRESS
-        )
-        val state = WantedState(
-            phase = newPhase,
-            remainingTicks = dur,
-            maxTicks = dur,
-            bossBar = bar,
-            targetCopCount = desiredCops,
-            lastKnownLoc = player.location.clone()
-        )
-        wantedStates[uuid] = state
-        player.showBossBar(bar)
         ensurePhaseUnitsDispatched(player, state)
         updateBarTitle(state)
         if (announce) {
-            playPhaseAlert(player, newPhase)
-        }
-    }
-
-    fun triggerInvestigating(player: Player) {
-        val current = getPhase(player.uniqueId)
-        if (current == WantedPhase.NONE || current == WantedPhase.INVESTIGATING) {
-            setPhase(player, WantedPhase.INVESTIGATING, announce = true)
-        } else {
-            setPhase(player, current, announce = false)
+            playPhaseAlert(player, phase)
+            player.sendMessage(
+                Component.text("[North City PD] ", phase.titleColor, TextDecoration.BOLD)
+                    .append(Component.text("Status: ${phase.displayTitle} (${state.targetCopCount} units responding)", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+            )
         }
     }
 
     fun clearWanted(player: Player, silent: Boolean = false) {
-        val removed = wantedStates.remove(player.uniqueId) ?: return
-        player.hideBossBar(removed.bossBar)
-        despawnBackupCops(removed)
+        val state = wantedStates.remove(player.uniqueId) ?: return
+        player.hideBossBar(state.bossBar)
+        despawnBackupCops(state)
         if (!silent) {
-            player.sendMessage(
-                Component.text("[Police] ", TextColor.color(0x5BFF82), TextDecoration.BOLD)
-                    .append(Component.text("You evaded the police. You are no longer wanted.", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
-            )
-            runCatching {
-                val s = Sound.sound(Key.key("minecraft:entity.experience_orb.pickup"), Sound.Source.MASTER, 0.5f, 1.4f)
-                player.playSound(s, Sound.Emitter.self())
+            player.sendMessage(Component.text("[North City PD] Wanted status cleared.", NamedTextColor.GREEN))
+        }
+    }
+
+    fun spawnTestCop(location: Location, name: String = "Officer Marcus", skin: String = ""): ManagedFancyNpc =
+        spawnCopFancyNpc(location, name, isTemporaryBackup = false, skin = skin)
+
+    private fun spawnCopFancyNpc(location: Location, name: String, isTemporaryBackup: Boolean, skin: String = ""): ManagedFancyNpc {
+        copCounter++
+        val prefix = if (isTemporaryBackup) "nc_backup_cop" else "nc_cop"
+        val key = "${prefix}_${copCounter}_${location.blockX}_${location.blockZ}".replace("-", "n")
+        return FancyNpcsHook.spawnManagedNpc(
+            key = key,
+            role = if (isTemporaryBackup) ManagedNpcRole.BACKUP_COP else ManagedNpcRole.COP,
+            refId = key,
+            displayName = name,
+            miniMessageName = "<#56B4FF><bold>★ $name",
+            jobId = "cop",
+            location = location,
+            skin = skin,
+            stealable = !isTemporaryBackup,
+            turnToPlayer = false
+        )
+    }
+
+    /**
+     * Triggered by FancyNpcsHook when a player punches (LEFT_CLICK) any Police FancyNpc!
+     */
+    fun onFancyCopHit(attacker: Player, cop: ManagedFancyNpc) {
+        if (!DialogConfig.police.enabled) return
+        NpcVoiceManager.speak(attacker, NpcVoiceType.COP, cop.displayName, cop.location)
+        setPhase(attacker, WantedPhase.WANTED_DEAD_OR_ALIVE, announce = true)
+
+        cop.health -= 5.0
+        cop.location.world.spawnParticle(Particle.SMOKE, cop.eyeLocation(), 6, 0.2, 0.2, 0.2, 0.02)
+        if (cop.health <= 0.0) {
+            val currentDay = attacker.world.fullTime / 24_000L
+            FancyNpcsHook.removeManagedNpc(cop.key)
+            for (st in wantedStates.values) {
+                st.assignedCopKeys.remove(cop.key)
+                st.temporaryBackupKeys.remove(cop.key)
+            }
+            if (cop.role == ManagedNpcRole.LIFE_NPC) {
+                NpcLifeManager.onFancyLifeNpcKilled(cop.refId, attacker, currentDay)
+            } else {
+                attacker.sendMessage(
+                    Component.text("[North City PD] ", TextColor.color(0xFF4D4D), TextDecoration.BOLD)
+                        .append(Component.text("${cop.displayName} is down! Backup units converging!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+                )
             }
         }
     }
 
-    private fun despawnBackupCops(state: WantedState) {
-        for (uid in state.temporaryBackupCops.toList()) {
-            Bukkit.getEntity(uid)?.remove()
-            copWeaponCooldown.remove(uid)
+    private fun targetCountForPhase(phase: WantedPhase): Int {
+        val cfg = DialogConfig.police
+        return when (phase) {
+            WantedPhase.NONE -> 0
+            WantedPhase.INVESTIGATING -> if (cfg.investigatingMaxCops > cfg.investigatingMinCops) {
+                cfg.investigatingMinCops + rng.nextInt(cfg.investigatingMaxCops - cfg.investigatingMinCops + 1)
+            } else cfg.investigatingMinCops
+            WantedPhase.UNDER_ARREST -> cfg.underArrestCops
+            WantedPhase.WANTED_DEAD_OR_ALIVE -> cfg.deadOrAliveCops
         }
-        state.temporaryBackupCops.clear()
-        state.assignedCops.clear()
     }
 
-    /**
-     * Ensures the exact required number of Police Officers for the current phase:
-     * - INVESTIGATING: 1-2 officers
-     * - UNDER ARREST: 5 officers
-     * - WANTED DEAD OR ALIVE: 10 officers
-     * Prioritizes living scheduled North City Police NPCs first, then dispatches backup patrols if needed.
-     */
+    private fun despawnBackupCops(state: WantedState) {
+        for (key in state.temporaryBackupKeys.toList()) {
+            FancyNpcsHook.removeManagedNpc(key)
+        }
+        state.temporaryBackupKeys.clear()
+        state.assignedCopKeys.clear()
+    }
+
     private fun ensurePhaseUnitsDispatched(player: Player, state: WantedState) {
-        // Prune dead or invalid cops from assigned list
-        state.assignedCops.removeIf { uid ->
-            val e = Bukkit.getEntity(uid) as? LivingEntity
-            e == null || e.isDead || !e.isValid || e.world != player.world
+        state.assignedCopKeys.removeIf { key ->
+            val cop = FancyNpcsHook.getManagedByKey(key)
+            cop == null || cop.location.world != player.world
         }
-        state.temporaryBackupCops.removeIf { uid -> uid !in state.assignedCops }
+        state.temporaryBackupKeys.removeIf { it !in state.assignedCopKeys }
 
-        // If downgraded to fewer units, trim excess temporary backup cops cleanly
-        while (state.assignedCops.size > state.targetCopCount && state.temporaryBackupCops.isNotEmpty()) {
-            val extra = state.temporaryBackupCops.last()
-            state.temporaryBackupCops.remove(extra)
-            state.assignedCops.remove(extra)
-            Bukkit.getEntity(extra)?.remove()
+        while (state.assignedCopKeys.size > state.targetCopCount && state.temporaryBackupKeys.isNotEmpty()) {
+            val extra = state.temporaryBackupKeys.last()
+            state.temporaryBackupKeys.remove(extra)
+            state.assignedCopKeys.remove(extra)
+            FancyNpcsHook.removeManagedNpc(extra)
         }
 
-        if (state.assignedCops.size >= state.targetCopCount) return
+        if (state.assignedCopKeys.size >= state.targetCopCount) return
 
-        // 1. Pull nearby living Police NPCs already in the city first
-        val nearbyWorldCops = player.world.livingEntities
-            .filter { !it.isDead && isCop(it) && it.uniqueId !in state.assignedCops }
+        // 1. Pull nearby living Police FancyNpcs already patrolling the city
+        val nearbyWorldCops = FancyNpcsHook.allManagedNpcs()
+            .filter { it.isCopRole() && it.location.world == player.world && it.key !in state.assignedCopKeys }
             .filter { it.location.distanceSquared(player.location) <= 64.0 * 64.0 }
             .sortedBy { it.location.distanceSquared(player.location) }
 
         for (cop in nearbyWorldCops) {
-            if (state.assignedCops.size >= state.targetCopCount) break
-            state.assignedCops.add(cop.uniqueId)
+            if (state.assignedCopKeys.size >= state.targetCopCount) break
+            state.assignedCopKeys.add(cop.key)
         }
 
-        // 2. Dispatch backup patrol officers to hit exact phase quota (1-2 / 5 / 10)
-        // Never dispatch street backup inside private instanced interiors
+        // 2. Dispatch backup FancyNpc police units to hit exact phase quota
         if (player.world.name.equals(DialogConfig.properties.worldName, ignoreCase = true)) return
         if (!DialogConfig.police.autoDispatchBackup) return
-        val needed = state.targetCopCount - state.assignedCops.size
+        val needed = state.targetCopCount - state.assignedCopKeys.size
         if (needed <= 0) return
 
         val candidateNodes = WaypointGraph.nearestNodes(player.location, minDist = 14.0, maxDist = 36.0, limit = needed)
         for (i in 0 until needed) {
             val spawnLoc = candidateNodes.getOrNull(i)?.toLocation() ?: findSafePerimeterLocation(player.location, i, needed)
             val officerName = BACKUP_COP_NAMES[(i + rng.nextInt(BACKUP_COP_NAMES.size)) % BACKUP_COP_NAMES.size]
-            val backup = spawnCopEntity(spawnLoc, officerName, isTemporaryBackup = true)
-            state.assignedCops.add(backup.uniqueId)
-            state.temporaryBackupCops.add(backup.uniqueId)
+            val backup = spawnCopFancyNpc(spawnLoc, officerName, isTemporaryBackup = true)
+            state.assignedCopKeys.add(backup.key)
+            state.temporaryBackupKeys.add(backup.key)
         }
     }
 
@@ -319,47 +317,13 @@ object PoliceWantedManager : Listener {
         return origin.clone().add(cos(baseAngle) * 12.0, 0.0, sin(baseAngle) * 12.0)
     }
 
-    fun spawnTestCop(location: Location, name: String = "Officer Marcus"): LivingEntity =
-        spawnCopEntity(location, name, isTemporaryBackup = false)
-
-    private fun spawnCopEntity(location: Location, name: String, isTemporaryBackup: Boolean): LivingEntity {
-        val cop = location.world.spawnEntity(location, EntityType.VILLAGER) as Villager
-        cop.profession = Villager.Profession.NITWIT
-        cop.customName(Component.text("★ $name", TextColor.color(0x56B4FF), TextDecoration.BOLD))
-        cop.isCustomNameVisible = true
-        cop.isPersistent = !isTemporaryBackup
-        cop.removeWhenFarAway = isTemporaryBackup
-        cop.persistentDataContainer.set(roleKey, PersistentDataType.STRING, "cop")
-        cop.persistentDataContainer.set(StealManager.stealableKey, PersistentDataType.BYTE, 1.toByte())
-        if (isTemporaryBackup) {
-            cop.persistentDataContainer.set(tempBackupKey, PersistentDataType.BYTE, 1.toByte())
-        }
-
-        cop.equipment?.let { eq ->
-            eq.helmet = dyedArmor(Material.LEATHER_HELMET, Color.fromRGB(22, 36, 72))
-            eq.chestplate = dyedArmor(Material.LEATHER_CHESTPLATE, Color.fromRGB(24, 42, 86))
-            eq.leggings = dyedArmor(Material.LEATHER_LEGGINGS, Color.fromRGB(18, 24, 42))
-            eq.boots = dyedArmor(Material.LEATHER_BOOTS, Color.fromRGB(12, 14, 18))
-            val taser = ItemStack(Material.LIGHTNING_ROD).apply {
-                editMeta { meta -> meta.displayName(Component.text("Police Taser", TextColor.color(0x56B4FF))) }
-            }
-            eq.setItemInMainHand(taser)
-        }
-        return cop
-    }
-
-    private fun dyedArmor(mat: Material, color: Color): ItemStack = ItemStack(mat).apply {
-        val meta = itemMeta as? LeatherArmorMeta ?: return@apply
-        meta.setColor(color)
-        itemMeta = meta
-    }
-
     private fun tickWantedPlayers() {
         val cfg = DialogConfig.police
         val sightSq = cfg.copSightRange * cfg.copSightRange
         val taserSq = cfg.taserRange * cfg.taserRange
         val pistolSq = cfg.pistolRange * cfg.pistolRange
         val nowTick = Bukkit.getCurrentTick().toLong()
+        val allWorldCops = FancyNpcsHook.allManagedNpcs().filter { it.isCopRole() }
 
         val iter = wantedStates.entries.iterator()
         while (iter.hasNext()) {
@@ -371,21 +335,16 @@ object PoliceWantedManager : Listener {
                 continue
             }
 
-            // Re-check phase quota occasionally (if a cop died mid-chase, don't instantly respawn them, keep remaining assigned!)
-            val activeCops = state.assignedCops.mapNotNull { Bukkit.getEntity(it) as? LivingEntity }
-                .filter { !it.isDead && it.isValid && it.world == player.world }
+            val activeCops = state.assignedCopKeys.mapNotNull { FancyNpcsHook.getManagedByKey(it) }
+                .filter { it.location.world == player.world }
 
             var spotted = false
-
-            // Also detect if ANY nearby world cop spots the player
-            for (ent in player.getNearbyEntities(cfg.copSightRange, 10.0, cfg.copSightRange)) {
-                val cop = ent as? LivingEntity ?: continue
-                if (cop.isDead || !isCop(cop)) continue
-                if (cop.location.distanceSquared(player.location) <= sightSq && cop.hasLineOfSight(player)) {
+            for (cop in allWorldCops) {
+                if (cop.location.world != player.world) continue
+                if (cop.location.distanceSquared(player.location) <= sightSq && FancyNpcsHook.hasLineOfSight(cop.location, player)) {
                     spotted = true
                     state.lastKnownLoc = player.location.clone()
                     if (state.phase == WantedPhase.INVESTIGATING) {
-                        // Escalate immediately from INVESTIGATING (1-2 cops) -> UNDER ARREST (5 cops)!
                         state.phase = WantedPhase.UNDER_ARREST
                         state.maxTicks = state.phase.durationTicks()
                         state.remainingTicks = state.maxTicks
@@ -400,16 +359,15 @@ object PoliceWantedManager : Listener {
                 }
             }
 
-            // Drive all assigned officers according to the current phase
+            val currentDay = player.world.fullTime / 24_000L
             for (cop in activeCops) {
                 val distSq = cop.location.distanceSquared(player.location)
-                val hasLos = distSq <= sightSq && cop.hasLineOfSight(player)
+                val hasLos = distSq <= sightSq && FancyNpcsHook.hasLineOfSight(cop.location, player)
                 val moveTarget = if (hasLos) player.location else state.lastKnownLoc
-                driveCopUnit(cop, player, moveTarget, state.phase, hasLos, distSq, taserSq, pistolSq, nowTick)
+                driveCopUnit(cop, player, moveTarget, state.phase, hasLos, distSq, taserSq, pistolSq, nowTick, currentDay)
             }
 
             state.spottedByCop = spotted
-
             if (!spotted) {
                 state.remainingTicks--
                 if (state.remainingTicks <= 0) {
@@ -437,7 +395,7 @@ object PoliceWantedManager : Listener {
     }
 
     private fun driveCopUnit(
-        cop: LivingEntity,
+        cop: ManagedFancyNpc,
         player: Player,
         moveTarget: Location,
         phase: WantedPhase,
@@ -445,51 +403,46 @@ object PoliceWantedManager : Listener {
         distSq: Double,
         taserSq: Double,
         pistolSq: Double,
-        nowTick: Long
+        nowTick: Long,
+        currentDay: Long
     ) {
-        val dir = moveTarget.toVector().subtract(cop.location.toVector())
-        val horiz = dir.clone().setY(0.0)
         val stopDistSq = when (phase) {
-            WantedPhase.WANTED_DEAD_OR_ALIVE -> 9.0 * 9.0 // Hold firing line distance for pistols
-            WantedPhase.UNDER_ARREST -> 2.8 * 2.8
+            WantedPhase.WANTED_DEAD_OR_ALIVE -> 8.5 * 8.5
+            WantedPhase.UNDER_ARREST -> 2.6 * 2.6
             else -> 2.2 * 2.2
         }
 
-        if (horiz.lengthSquared() > 0.04) {
-            val speed = when (phase) {
-                WantedPhase.WANTED_DEAD_OR_ALIVE -> 0.34
-                WantedPhase.UNDER_ARREST -> 0.30
-                else -> 0.24
-            }
-            val rotLoc = cop.location.clone().setDirection(dir)
-            cop.setRotation(rotLoc.yaw, rotLoc.pitch)
-            if (distSq > stopDistSq) {
-                val step = horiz.normalize().multiply(speed)
-                val curVel = cop.velocity
-                cop.velocity = Vector(step.x, curVel.y, step.z)
-            }
+        val speed = when (phase) {
+            WantedPhase.WANTED_DEAD_OR_ALIVE -> 0.28
+            WantedPhase.UNDER_ARREST -> 0.25
+            else -> 0.20
+        }
+
+        if (distSq > stopDistSq) {
+            FancyNpcsHook.stepMoveTowards(cop.key, moveTarget, speed)
+        } else {
+            FancyNpcsHook.faceTowards(cop.key, moveTarget)
         }
 
         if (!hasLos) return
 
-        val lastShot = copWeaponCooldown[cop.uniqueId] ?: 0L
-        val disarmed = NpcLifeManager.isCopDisarmed(cop)
+        val lastShot = copWeaponCooldown[cop.key] ?: 0L
+        val disarmed = cop.disarmedUntilDay > currentDay ||
+            (cop.role == ManagedNpcRole.LIFE_NPC && NpcLifeManager.isProfileDisarmed(cop.refId, currentDay))
 
         when (phase) {
             WantedPhase.UNDER_ARREST -> {
                 if (distSq <= taserSq && nowTick - lastShot >= DialogConfig.police.taserCooldownTicks) {
-                    copWeaponCooldown[cop.uniqueId] = nowTick
+                    copWeaponCooldown[cop.key] = nowTick
                     fireTaserBeam(cop, player)
                 }
             }
             WantedPhase.WANTED_DEAD_OR_ALIVE -> {
                 if (!disarmed && distSq <= pistolSq && nowTick - lastShot >= DialogConfig.police.pistolCooldownTicks) {
-                    // Armed cop fires pistol!
-                    copWeaponCooldown[cop.uniqueId] = nowTick
+                    copWeaponCooldown[cop.key] = nowTick
                     firePistolShot(cop, player)
                 } else if (disarmed && distSq <= taserSq && nowTick - lastShot >= DialogConfig.police.taserCooldownTicks) {
-                    // Killed cop within 6 in-game days has NO pistol -> falls back to Taser only!
-                    copWeaponCooldown[cop.uniqueId] = nowTick
+                    copWeaponCooldown[cop.key] = nowTick
                     fireTaserBeam(cop, player)
                 }
             }
@@ -497,8 +450,8 @@ object PoliceWantedManager : Listener {
         }
     }
 
-    private fun fireTaserBeam(cop: LivingEntity, target: Player) {
-        val start = cop.eyeLocation
+    private fun fireTaserBeam(cop: ManagedFancyNpc, target: Player) {
+        val start = cop.eyeLocation()
         val end = target.location.clone().add(0.0, 1.0, 0.0)
         val delta = end.toVector().subtract(start.toVector())
         val steps = (delta.length() * 3.0).toInt().coerceIn(5, 30)
@@ -509,15 +462,15 @@ object PoliceWantedManager : Listener {
             p.add(stepVec)
         }
         target.addPotionEffect(PotionEffect(PotionEffectType.SLOWNESS, 35, 3, false, false, true))
-        target.damage(1.5, cop)
+        target.damage(1.5)
         runCatching {
             val s = Sound.sound(Key.key("minecraft:entity.guardian.attack"), Sound.Source.MASTER, 0.7f, 1.9f)
             target.playSound(s, Sound.Emitter.self())
         }
     }
 
-    private fun firePistolShot(cop: LivingEntity, target: Player) {
-        val start = cop.eyeLocation
+    private fun firePistolShot(cop: ManagedFancyNpc, target: Player) {
+        val start = cop.eyeLocation()
         val end = target.location.clone().add(0.0, 1.1, 0.0)
         val delta = end.toVector().subtract(start.toVector())
         val steps = (delta.length() * 2.5).toInt().coerceIn(5, 42)
@@ -527,8 +480,7 @@ object PoliceWantedManager : Listener {
             p.world.spawnParticle(Particle.SMOKE, p, 1, 0.01, 0.01, 0.01, 0.0)
             p.add(stepVec)
         }
-        cop.swingMainHand()
-        target.damage(DialogConfig.police.pistolDamage, cop)
+        target.damage(DialogConfig.police.pistolDamage)
         runCatching {
             val s = Sound.sound(Key.key("minecraft:entity.firework_rocket.blast"), Sound.Source.MASTER, 0.85f, 1.65f)
             target.playSound(s, Sound.Emitter.self())
@@ -537,7 +489,7 @@ object PoliceWantedManager : Listener {
 
     private fun updateBarTitle(state: WantedState) {
         val secs = ((state.remainingTicks + 19) / 20).coerceAtLeast(0)
-        val activeUnits = state.assignedCops.size.coerceAtLeast(1)
+        val activeUnits = state.assignedCopKeys.size.coerceAtLeast(1)
         state.bossBar.name(buildTitle(state.phase, secs, activeUnits, state.spottedByCop))
     }
 
@@ -569,16 +521,6 @@ object PoliceWantedManager : Listener {
         runCatching {
             val s = Sound.sound(Key.key(soundId), Sound.Source.MASTER, 0.65f, pitch)
             player.playSound(s, Sound.Emitter.self())
-        }
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    fun onCopAssaulted(event: EntityDamageByEntityEvent) {
-        val attacker = event.damager as? Player ?: return
-        val victim = event.entity as? LivingEntity ?: return
-        if (!DialogConfig.police.enabled) return
-        if (isCop(victim)) {
-            setPhase(attacker, WantedPhase.WANTED_DEAD_OR_ALIVE, announce = true)
         }
     }
 

@@ -20,14 +20,16 @@ data class ShopDefinition(
     val defaultNpcName: String,
     val subtitle: String,
     val accentColor: TextColor,
-    val profession: String = "LIBRARIAN",
+    val skin: String = "",
     val items: List<ShopItemEntry>
 )
 
 data class SpawnedShopNpc(
     val entityUuid: UUID,
+    val fancyKey: String,
     val shopId: String,
     val displayName: String,
+    val skin: String,
     val worldName: String,
     val x: Double,
     val y: Double,

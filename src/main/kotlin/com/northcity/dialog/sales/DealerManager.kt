@@ -30,25 +30,22 @@ import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Display
-import org.bukkit.entity.EntityType
+import com.northcity.dialog.compat.FancyNpcsHook
+import com.northcity.dialog.compat.ManagedNpcRole
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.entity.TextDisplay
-import org.bukkit.entity.Villager
+import java.util.Locale
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
-import org.bukkit.event.entity.EntityDamageEvent
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryDragEvent
-import org.bukkit.event.player.PlayerInteractEntityEvent
-import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
-import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import org.bukkit.scheduler.BukkitTask
 import java.io.File
@@ -100,6 +97,7 @@ object DealerManager : Listener {
         loadDealers()
         loadPlayerStates()
         loadSpawnedNpcs()
+        FancyNpcsHook.onReady { materializeAllPersistedDealers() }
         Bukkit.getPluginManager().registerEvents(this, plugin)
 
         tickTask = Bukkit.getScheduler().runTaskTimer(plugin, Runnable {
@@ -127,6 +125,7 @@ object DealerManager : Listener {
         savePlayerStates()
         saveSpawnedNpcs()
         for (npc in spawnedNpcs.values) {
+            FancyNpcsHook.removeManagedNpc(npc.fancyKey)
             npc.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
             npc.holoUuid = null
         }
@@ -239,11 +238,9 @@ object DealerManager : Listener {
     fun npcCount(): Int = spawnedNpcs.size
     fun getDealer(id: String?): DealerDefinition? = if (id.isNullOrBlank()) null else dealers[id.trim().lowercase()]
 
-    fun isDealerNpc(entity: LivingEntity): Boolean =
-        entity.persistentDataContainer.has(dealerNpcKey, PersistentDataType.STRING)
+    fun isDealerNpc(entity: LivingEntity): Boolean = false
 
-    fun getDealerIdOf(entity: LivingEntity): String? =
-        entity.persistentDataContainer.get(dealerNpcKey, PersistentDataType.STRING)
+    fun getDealerIdOf(entity: LivingEntity): String? = null
 
     private fun stateKey(dealerId: String, playerUuid: UUID): String = "${dealerId.lowercase()}:$playerUuid"
 
@@ -255,37 +252,56 @@ object DealerManager : Listener {
     // ==========================================================
     // 1. Spawning & Removing Persistent Dealer NPCs
     // ==========================================================
-    fun spawnDealerNpc(location: Location, dealerId: String, customName: String? = null): SpawnedDealerNpc? {
+    fun spawnDealerNpc(location: Location, dealerId: String, customName: String? = null, customSkin: String? = null): SpawnedDealerNpc? {
         val def = getDealer(dealerId) ?: return null
         val name = customName?.takeIf { it.isNotBlank() } ?: def.name
-
-        val villager = location.world.spawnEntity(location, EntityType.VILLAGER) as Villager
-        villager.profession = Villager.Profession.NITWIT
-        villager.setAI(false)
-        villager.isSilent = true
-        villager.isInvulnerable = true
-        villager.isCollidable = false
-        villager.isPersistent = true
-        villager.removeWhenFarAway = false
-        villager.customName(Component.text(name, def.accentColor, TextDecoration.BOLD))
-        villager.isCustomNameVisible = false
-        villager.setRotation(location.yaw, 0f)
-        villager.persistentDataContainer.set(dealerNpcKey, PersistentDataType.STRING, def.id)
+        val skin = customSkin?.takeIf { it.isNotBlank() } ?: def.skin
+        val fKey = "nc_dealer_${def.id}_${location.blockX}_${location.blockZ}".replace("-", "n")
+        val uid = FancyNpcsHook.deterministicUuid(fKey)
 
         val rec = SpawnedDealerNpc(
-            entityUuid = villager.uniqueId,
+            entityUuid = uid,
+            fancyKey = fKey,
             dealerId = def.id,
             displayName = name,
+            skin = skin,
             worldName = location.world.name,
             x = location.x,
             y = location.y,
             z = location.z,
             yaw = location.yaw
         )
+        materializeDealerRecord(rec, def)
         spawnedNpcs[rec.entityUuid] = rec
         spawnHologramFor(rec, def)
         saveSpawnedNpcs()
         return rec
+    }
+
+    private fun materializeAllPersistedDealers() {
+        for (rec in spawnedNpcs.values) {
+            val def = dealers[rec.dealerId] ?: continue
+            materializeDealerRecord(rec, def)
+            spawnHologramFor(rec, def)
+        }
+    }
+
+    private fun materializeDealerRecord(rec: SpawnedDealerNpc, def: DealerDefinition) {
+        val loc = rec.toLocation() ?: return
+        val hex = String.format(Locale.US, "#%06X", def.accentColor.value())
+        FancyNpcsHook.spawnManagedNpc(
+            key = rec.fancyKey,
+            role = ManagedNpcRole.DEALER,
+            refId = def.id,
+            displayName = rec.displayName,
+            miniMessageName = "<$hex><bold>${rec.displayName}",
+            jobId = "dealer",
+            location = loc,
+            skin = rec.skin.ifBlank { def.skin },
+            stealable = false,
+            turnToPlayer = true,
+            fixedUuid = rec.entityUuid
+        )
     }
 
     fun removeNearestDealerNpc(origin: Location, maxRadius: Double = 5.0): SpawnedDealerNpc? {
@@ -303,7 +319,7 @@ object DealerManager : Listener {
         }
         val target = best ?: return null
         spawnedNpcs.remove(target.entityUuid)
-        Bukkit.getEntity(target.entityUuid)?.remove()
+        FancyNpcsHook.removeManagedNpc(target.fancyKey)
         target.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
         saveSpawnedNpcs()
         return target
@@ -314,8 +330,7 @@ object DealerManager : Listener {
             val def = dealers[rec.dealerId] ?: continue
             val loc = rec.toLocation() ?: continue
             if (!loc.world.isChunkLoaded(loc.blockX shr 4, loc.blockZ shr 4)) continue
-            val ent = Bukkit.getEntity(rec.entityUuid) as? LivingEntity
-            if (ent == null || !ent.isValid) continue
+            if (FancyNpcsHook.getManagedByKey(rec.fancyKey) == null) continue
             val existingHolo = rec.holoUuid?.let { Bukkit.getEntity(it) as? TextDisplay }
             if (existingHolo == null || !existingHolo.isValid) {
                 spawnHologramFor(rec, def)
@@ -464,7 +479,8 @@ object DealerManager : Listener {
             rawOptions = listOf(
                 "Collect Cash ($pendingStr)",
                 "Manage Stock (${state.stock.size}/5 Slots)",
-                "Assign Customers (${state.assignedCustomers.size}/10)"
+                "Assign Customers (${state.assignedCustomers.size}/10)",
+                "Leave (Nevermind)"
             ),
             origin = player.location.clone(),
             onSelectOption = { idx ->
@@ -666,25 +682,7 @@ object DealerManager : Listener {
     // ==========================================================
     // 4. Events: Right-Click Dealer NPC, Hire, Stock Transfer & Cash Pickup
     // ==========================================================
-    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
-    fun onDealerInteract(event: PlayerInteractEntityEvent) {
-        if (event.hand != EquipmentSlot.HAND) return
-        val living = event.rightClicked as? LivingEntity ?: return
-        val dealerId = getDealerIdOf(living) ?: return
-        val player = event.player
-        if (StealManager.isStealing(player.uniqueId) || DialogManager.get(player.uniqueId) != null) return
 
-        event.isCancelled = true
-        openDealer(player, dealerId)
-    }
-
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    fun onDealerDamage(event: EntityDamageEvent) {
-        val living = event.entity as? LivingEntity ?: return
-        if (isDealerNpc(living)) {
-            event.isCancelled = true
-        }
-    }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onDealerMenuClick(event: InventoryClickEvent) {
@@ -915,7 +913,7 @@ object DealerManager : Listener {
                 maxSlots = 5,
                 saleIntervalSeconds = s.getInt("sale-interval-seconds", 45).coerceIn(5, 600),
                 accentColor = DialogConfig.parseHex(s.getString("accent-color"), 0x58C4F6),
-                profession = s.getString("profession") ?: "NITWIT"
+                skin = s.getString("skin") ?: ""
             )
         }
     }
@@ -981,18 +979,20 @@ object DealerManager : Listener {
 
     private fun loadSpawnedNpcs() {
         spawnedNpcs.clear()
-        if (!npcsFile.exists()) return
-        val yaml = YamlConfiguration.loadConfiguration(npcsFile)
+        val yaml = SafeStorage.loadYaml(npcsFile)
         val root = yaml.getConfigurationSection("npcs") ?: return
         for (uidStr in root.getKeys(false)) {
             val uid = runCatching { UUID.fromString(uidStr) }.getOrNull() ?: continue
             val s = root.getConfigurationSection(uidStr) ?: continue
             val did = s.getString("dealer-id")?.lowercase() ?: continue
             val worldName = s.getString("world") ?: continue
+            val fKey = s.getString("fancy-key") ?: "nc_dealer_${did}_${s.getDouble("x").toInt()}_${s.getDouble("z").toInt()}".replace("-", "n")
             spawnedNpcs[uid] = SpawnedDealerNpc(
                 entityUuid = uid,
+                fancyKey = fKey,
                 dealerId = did,
                 displayName = s.getString("name") ?: did,
+                skin = s.getString("skin") ?: "",
                 worldName = worldName,
                 x = s.getDouble("x"),
                 y = s.getDouble("y"),
@@ -1006,8 +1006,10 @@ object DealerManager : Listener {
         val yaml = YamlConfiguration()
         for ((uid, rec) in spawnedNpcs) {
             val p = "npcs.$uid"
+            yaml.set("$p.fancy-key", rec.fancyKey)
             yaml.set("$p.dealer-id", rec.dealerId)
             yaml.set("$p.name", rec.displayName)
+            yaml.set("$p.skin", rec.skin)
             yaml.set("$p.world", rec.worldName)
             yaml.set("$p.x", rec.x)
             yaml.set("$p.y", rec.y)

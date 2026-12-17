@@ -1,30 +1,28 @@
 package com.northcity.dialog.npc
 
 import com.northcity.dialog.catalog.Schedule1Catalog
+import com.northcity.dialog.compat.FancyNpcsHook
+import com.northcity.dialog.compat.ManagedNpcRole
 import com.northcity.dialog.compat.MoneyHook
 import com.northcity.dialog.config.DialogConfig
 import com.northcity.dialog.farming.FarmingItems
+import com.northcity.dialog.gameplay.IntroManager
 import com.northcity.dialog.phone.AerialMapManager
 import com.northcity.dialog.phone.DayPeriod
 import com.northcity.dialog.phone.SupplierManager
 import com.northcity.dialog.police.PoliceWantedManager
 import com.northcity.dialog.police.WantedPhase
-import com.northcity.dialog.sales.DealerManager
 import com.northcity.dialog.session.DialogManager
 import com.northcity.dialog.session.DialogSession
 import com.northcity.dialog.session.MoneyEffectManager
-import com.northcity.dialog.shop.ShopManager
 import com.northcity.dialog.steal.StealManager
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
 import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.format.TextDecoration
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Bukkit
 import org.bukkit.Location
-import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
-import org.bukkit.entity.Villager
 import org.bukkit.event.inventory.InventoryType
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
@@ -33,7 +31,6 @@ import org.bukkit.scheduler.BukkitTask
 import java.util.Random
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.atan2
 
 object NpcAmbientAiManager {
     private val ACCENT = TextColor.color(0xFCC860)
@@ -43,9 +40,7 @@ object NpcAmbientAiManager {
 
     private val ILLEGAL_VISIBLE_IDS = setOf("m1911", "revolver", "machete", "cocaine", "meth", "baby_blue", "biker_crank", "glass")
 
-    // Per-(player, npc) proximity check cooldowns
     private val proximityCooldowns = ConcurrentHashMap<String, Long>()
-    // Global per-player 15 real-minute cooldown after a homeless NPC actually begs/chases them!
     private val homelessGlobalCooldown = ConcurrentHashMap<UUID, Long>()
     private val contrabandAlertCooldown = ConcurrentHashMap<UUID, Long>()
     private val rng = Random()
@@ -77,14 +72,6 @@ object NpcAmbientAiManager {
         registered = false
     }
 
-    private fun faceTowards(npc: LivingEntity, target: Location) {
-        val loc = npc.location
-        val dx = target.x - loc.x
-        val dz = target.z - loc.z
-        val yaw = (Math.toDegrees(atan2(-dx, dz))).toFloat()
-        npc.setRotation(yaw, 0f)
-    }
-
     private fun hasOpenCustomMenu(player: Player): Boolean {
         val topType = player.openInventory.topInventory.type
         return topType != InventoryType.CRAFTING && topType != InventoryType.PLAYER
@@ -108,10 +95,12 @@ object NpcAmbientAiManager {
         }
 
         val salesCfg = DialogConfig.sales
+        val allManaged = FancyNpcsHook.allManagedNpcs()
+        if (allManaged.isEmpty()) return
 
         for (player in Bukkit.getOnlinePlayers()) {
             if (player.isDead || !player.isOnline) continue
-            if (AerialMapManager.isInAerialMap(player.uniqueId) || com.northcity.dialog.gameplay.IntroManager.isInIntro(player.uniqueId)) continue
+            if (AerialMapManager.isInAerialMap(player.uniqueId) || IntroManager.isInIntro(player.uniqueId)) continue
             if (DialogManager.get(player.uniqueId) != null || StealManager.isStealing(player.uniqueId)) continue
 
             val holdingIllegal = isHoldingVisibleIllegalItem(player.inventory.itemInMainHand)
@@ -119,37 +108,33 @@ object NpcAmbientAiManager {
             val period = DayPeriod.current(player.world.time)
             val inMenu = hasOpenCustomMenu(player)
 
-            for (ent in player.getNearbyEntities(8.0, 4.0, 8.0)) {
-                val npc = ent as? LivingEntity ?: continue
-                if (npc is Player || npc.isDead) continue
-                if (ShopManager.isShopNpc(npc) || DealerManager.isDealerNpc(npc)) continue
-                if (SupplierManager.isMeetupSupplierNpc(npc)) continue
-                if (com.northcity.dialog.phone.CustomerOrderManager.isOrderNpc(npc)) continue
-                if (StealManager.isNpcBusy(npc.uniqueId)) continue
+            for (npc in allManaged) {
+                if (npc.location.world != player.world) continue
+                if (npc.role in setOf(ManagedNpcRole.SHOP, ManagedNpcRole.DEALER, ManagedNpcRole.ORDER_MEETUP, ManagedNpcRole.SUPPLIER_MEETUP)) continue
+                if (StealManager.isNpcBusy(npc.entityUuid)) continue
 
                 val distSq = npc.location.distanceSquared(player.location)
-                val jobId = NpcLifeManager.getJobId(npc)
-                val npcName = npc.customName()?.let { PlainTextComponentSerializer.plainText().serialize(it) }
-                    ?: NpcLifeManager.getProfileId(npc) ?: "Citizen"
-                val cdKey = "${player.uniqueId}:${npc.uniqueId}"
+                if (distSq > 8.5 * 8.5) continue
 
-                // 1. SMART POLICE AI: Spot visible weapons/contraband OR give realistic law-abiding advice!
-                if (PoliceWantedManager.isCop(npc)) {
-                    if (holdingIllegal && distSq <= 7.5 * 7.5 && npc.hasLineOfSight(player)) {
+                val cdKey = "${player.uniqueId}:${npc.key}"
+
+                // 1. SMART POLICE FANCYNPC AI: Spot visible weapons/contraband OR give realistic law-abiding advice!
+                if (npc.isCopRole()) {
+                    if (holdingIllegal && distSq <= 7.5 * 7.5 && FancyNpcsHook.hasLineOfSight(npc.location, player)) {
                         val lastAlert = contrabandAlertCooldown[player.uniqueId] ?: 0L
                         if (now - lastAlert >= 12_000L) {
                             contrabandAlertCooldown[player.uniqueId] = now
-                            faceTowards(npc, player.location)
-                            NpcVoiceManager.speak(player, NpcVoiceType.COP, npcName, npc.location)
+                            FancyNpcsHook.faceTowards(npc.key, player.location)
+                            NpcVoiceManager.speak(player, NpcVoiceType.COP, npc.displayName, npc.location)
                             if (wantedPhase == WantedPhase.NONE) {
                                 player.sendMessage(
-                                    Component.text("[$npcName] ", BLUE, TextDecoration.BOLD)
+                                    Component.text("[${npc.displayName}] ", BLUE, TextDecoration.BOLD)
                                         .append(Component.text("Hey! Put that away right now — let me check what you're carrying!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
                                 )
                                 PoliceWantedManager.triggerInvestigating(player)
                             } else if (wantedPhase == WantedPhase.INVESTIGATING) {
                                 player.sendMessage(
-                                    Component.text("[$npcName] ", RED, TextDecoration.BOLD)
+                                    Component.text("[${npc.displayName}] ", RED, TextDecoration.BOLD)
                                         .append(Component.text("Hands up! Confirmed illegal item in plain sight — you're under arrest!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
                                 )
                                 PoliceWantedManager.setPhase(player, WantedPhase.UNDER_ARREST, announce = true)
@@ -162,11 +147,11 @@ object NpcAmbientAiManager {
                         val until = proximityCooldowns[cdKey] ?: 0L
                         if (now >= until) {
                             proximityCooldowns[cdKey] = now + 75_000L
-                            faceTowards(npc, player.location)
-                            NpcVoiceManager.speak(player, NpcVoiceType.COP, npcName, npc.location)
+                            FancyNpcsHook.faceTowards(npc.key, player.location)
+                            NpcVoiceManager.speak(player, NpcVoiceType.COP, npc.displayName, npc.location)
                             val line = pickPoliceAdvice(period)
                             player.sendMessage(
-                                Component.text("[$npcName] ", BLUE, TextDecoration.BOLD)
+                                Component.text("[${npc.displayName}] ", BLUE, TextDecoration.BOLD)
                                     .append(Component.text(line, NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
                             )
                         }
@@ -174,46 +159,39 @@ object NpcAmbientAiManager {
                     continue
                 }
 
-                // 2. HOMELESS NPC AI: Low 15% probability per pass + strict 15 real-minute global cooldown!
-                //    Never interrupts players who are Wanted, inside menus, or inside Aerial Map.
-                if (jobId.equals("homeless", ignoreCase = true) && distSq <= 4.5 * 4.5 && !inMenu && wantedPhase == WantedPhase.NONE) {
+                // 2. HOMELESS FANCYNPC AI: 15% probability + 15 real-minute global cooldown!
+                if (npc.jobId.equals("homeless", ignoreCase = true) && distSq <= 4.5 * 4.5 && !inMenu && wantedPhase == WantedPhase.NONE) {
                     val globalUntil = homelessGlobalCooldown[player.uniqueId] ?: 0L
                     if (now < globalUntil) continue
-
                     val passUntil = proximityCooldowns[cdKey] ?: 0L
                     if (now < passUntil) continue
 
-                    // Prevent re-rolling every second while standing next to the same homeless NPC
                     proximityCooldowns[cdKey] = now + 35_000L
 
                     if (rng.nextDouble() < salesCfg.homelessBegChance) {
                         val cooldownMs = salesCfg.homelessBegCooldownMinutes.coerceAtLeast(1) * 60_000L
                         homelessGlobalCooldown[player.uniqueId] = now + cooldownMs
-                        faceTowards(npc, player.location)
-                        // Subtle realistic step toward the player if entity has AI enabled
-                        if (npc.hasAI() && distSq > 2.2 * 2.2) {
-                            val dir = player.location.toVector().subtract(npc.location.toVector()).setY(0.0)
-                            if (dir.lengthSquared() > 0.01) {
-                                npc.velocity = dir.normalize().multiply(0.24)
-                            }
+                        if (distSq > 2.2 * 2.2) {
+                            FancyNpcsHook.stepMoveTowards(npc.key, player.location, 0.7)
                         }
-                        val askAmt = 1 + rng.nextInt(15) // Random $1 .. $15
-                        openHomelessBegDialog(player, npc, npcName, askAmt)
+                        FancyNpcsHook.faceTowards(npc.key, player.location)
+                        val askAmt = 1 + rng.nextInt(15)
+                        openHomelessBegDialog(player, npc.key, npc.displayName, npc.location, askAmt)
                         break
                     }
                     continue
                 }
 
-                // 3. REALISTIC AMBIENT CITIZEN / DOCTOR / TECH REACTIONS (only occasionally within 4.2 blocks)
-                if ((npc is Villager || NpcLifeManager.getProfileId(npc) != null) && distSq <= 4.2 * 4.2) {
+                // 3. REALISTIC AMBIENT CITIZEN / DOCTOR / TECH BARKS
+                if (distSq <= 4.2 * 4.2) {
                     val until = proximityCooldowns[cdKey] ?: 0L
                     if (now >= until && rng.nextInt(6) == 0) {
                         proximityCooldowns[cdKey] = now + 95_000L
-                        faceTowards(npc, player.location)
-                        NpcVoiceManager.speakForJob(player, jobId, npcName, npc.location)
-                        val bark = pickAmbientBark(player, jobId, period, wantedPhase)
+                        FancyNpcsHook.faceTowards(npc.key, player.location)
+                        NpcVoiceManager.speakForJob(player, npc.jobId, npc.displayName, npc.location)
+                        val bark = pickAmbientBark(player, npc.jobId, period, wantedPhase)
                         player.sendMessage(
-                            Component.text("[$npcName] ", ACCENT, TextDecoration.BOLD)
+                            Component.text("[${npc.displayName}] ", ACCENT, TextDecoration.BOLD)
                                 .append(Component.text(bark, NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
                         )
                     }
@@ -222,13 +200,17 @@ object NpcAmbientAiManager {
         }
     }
 
-    /**
-     * Opens an interactive Schedule 1 Dialogue when a Homeless NPC begs the player for $1-$15!
-     */
-    fun openHomelessBegDialog(player: Player, npc: LivingEntity, npcName: String, requestedAmount: Int? = null) {
+    fun openHomelessBegDialog(
+        player: Player,
+        npcKey: String,
+        npcName: String,
+        npcLocation: Location,
+        requestedAmount: Int? = null
+    ) {
         val ask = requestedAmount ?: (1 + rng.nextInt(15))
         val sym = DialogConfig.moneyHud.currencySymbol
-        val pid = NpcLifeManager.getProfileId(npc)
+        val managed = FancyNpcsHook.getManagedByKey(npcKey)
+        val pid = if (managed?.role == ManagedNpcRole.LIFE_NPC) managed.refId else null
         val period = DayPeriod.current(player.world.time)
         val plea = when (period) {
             DayPeriod.LATE_NIGHT, DayPeriod.EVENING ->
@@ -239,20 +221,20 @@ object NpcAmbientAiManager {
                 "Excuse me... times are hard on North City streets. Could you spare $sym$ask to help me out?"
         }
 
-        NpcVoiceManager.speak(player, NpcVoiceType.HOMELESS, npcName, npc.location)
+        NpcVoiceManager.speak(player, NpcVoiceType.HOMELESS, npcName, npcLocation)
         val theme = DialogConfig.themeForSpeaker(npcName)
         val session = DialogSession(
             player = player,
             theme = theme,
             rawSpeakerName = npcName,
             rawText = plea,
-            rawOptions = listOf("Give $sym$ask", "Sorry, I can't spare any cash"),
+            rawOptions = listOf("Give $sym$ask", "Leave (Sorry, can't spare cash)"),
             origin = player.location.clone(),
             onSelectOption = { idx ->
                 if (idx == 0) {
                     val vaultOn = MoneyHook.isVaultConnected()
                     if (vaultOn && !MoneyHook.hasEnough(player, ask.toDouble())) {
-                        NpcVoiceManager.speak(player, NpcVoiceType.HOMELESS, npcName, npc.location)
+                        NpcVoiceManager.speak(player, NpcVoiceType.HOMELESS, npcName, npcLocation)
                         player.sendMessage(
                             Component.text("[$npcName] ", ACCENT, TextDecoration.BOLD)
                                 .append(Component.text("Looks like your pockets are empty too... stay safe out there.", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
@@ -263,7 +245,7 @@ object NpcAmbientAiManager {
                             DialogManager.refreshPlayerNow(player)
                         }
                         if (pid != null) NpcLifeManager.addTrust(player.uniqueId, pid, 15)
-                        NpcVoiceManager.speak(player, NpcVoiceType.HOMELESS, npcName, npc.location)
+                        NpcVoiceManager.speak(player, NpcVoiceType.HOMELESS, npcName, npcLocation)
                         val stashes = SupplierManager.allStashes()
                         val bonusTip = if (stashes.isNotEmpty() && rng.nextDouble() < 0.45) {
                             val st = stashes[rng.nextInt(stashes.size)]
@@ -277,7 +259,7 @@ object NpcAmbientAiManager {
                         )
                     }
                 } else {
-                    NpcVoiceManager.speak(player, NpcVoiceType.HOMELESS, npcName, npc.location)
+                    NpcVoiceManager.speak(player, NpcVoiceType.HOMELESS, npcName, npcLocation)
                     player.sendMessage(
                         Component.text("[$npcName] ", NamedTextColor.GRAY, TextDecoration.BOLD)
                             .append(Component.text("Alright... I understand. Take care anyway.", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
@@ -289,6 +271,9 @@ object NpcAmbientAiManager {
         )
         DialogManager.start(session)
     }
+
+    fun pickPoliceAdviceForPlayer(player: Player): String =
+        pickPoliceAdvice(DayPeriod.current(player.world.time))
 
     fun buildContextualDialogue(player: Player, profile: NpcProfile): String {
         val period = DayPeriod.current(player.world.time)

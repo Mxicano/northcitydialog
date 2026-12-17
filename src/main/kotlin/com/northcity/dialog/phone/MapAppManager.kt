@@ -144,7 +144,7 @@ object MapAppManager : Listener {
             val dz = poi.z - player.location.z
             dx * dx + dz * dz
         }
-        val perPage = 36
+        val perPage = PhoneUiHelper.GRID_15_SLOTS.size
         val totalPages = ((markers.size - 1) / perPage + 1).coerceAtLeast(1)
         val safePage = page.coerceIn(0, totalPages - 1)
 
@@ -152,11 +152,10 @@ object MapAppManager : Listener {
         val inv = Bukkit.createInventory(
             holder,
             54,
-            Component.text("North City GPS Map (${safePage + 1}/$totalPages)", BLUE)
+            PhoneUiHelper.buildTitle(PhoneUiHelper.UI_MAP, "GPS Map ${safePage + 1}/$totalPages", BLUE)
         )
         holder.inv = inv
 
-        // Top Row (0..8): Player Live GPS Position + Live Clock + Handheld Map Button
         val loc = player.location
         val region = WorldGuardHook.primaryRegionName(loc)
         val period = DayPeriod.current(player.world.time)
@@ -174,8 +173,6 @@ object MapAppManager : Listener {
                 )
             }
         }
-        inv.setItem(4, youItem)
-
         val gpsItemBtn = ItemStack(Material.FILLED_MAP, 1).apply {
             editMeta { m ->
                 FarmingItems.applySchedule1Tooltip(
@@ -183,7 +180,7 @@ object MapAppManager : Listener {
                     title = "Get Live 2D GPS Map",
                     subtitleText = "Click to Receive Map Item",
                     subtitleColor = GREEN,
-                    description = "Gives you a live North City handheld map showing your blue GPS arrow and color-coded pins for every Shop, Dealer, Stash & Meetup."
+                    description = "Gives you a live North City handheld map showing your blue GPS arrow and color-coded pins."
                 )
             }
         }
@@ -198,10 +195,10 @@ object MapAppManager : Listener {
                 )
             }
         }
-        inv.setItem(0, aerialBtn)
-        inv.setItem(8, gpsItemBtn)
+        inv.setItem(PhoneUiHelper.slot(0, 2), aerialBtn)
+        inv.setItem(PhoneUiHelper.slot(0, 4), youItem)
+        inv.setItem(PhoneUiHelper.slot(0, 6), gpsItemBtn)
 
-        // Markers Grid (slots 9..44)
         val slice = markers.drop(safePage * perPage).take(perPage)
         for ((idx, poi) in slice.withIndex()) {
             val dx = poi.x - loc.x
@@ -228,31 +225,17 @@ object MapAppManager : Listener {
                     )
                 }
             }
-            inv.setItem(9 + idx, pin)
+            inv.setItem(PhoneUiHelper.GRID_15_SLOTS[idx], pin)
         }
 
-        // Bottom Bar (45..53)
-        val backBtn = ItemStack(Material.ARROW, 1).apply {
-            editMeta { m -> m.displayName(Component.text("<- Phone Home", ACCENT, TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false)) }
-        }
-        inv.setItem(45, backBtn)
-
+        inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Phone Home"))
         if (safePage > 0) {
-            val prev = ItemStack(Material.SPECTRAL_ARROW, 1).apply {
-                editMeta { m -> m.displayName(Component.text("<- Previous", NamedTextColor.WHITE).decoration(TextDecoration.ITALIC, false)) }
-            }
-            inv.setItem(48, prev)
+            inv.setItem(PhoneUiHelper.slot(5, 3), PhoneUiHelper.backButton("Prev Page"))
         }
         if (safePage < totalPages - 1) {
-            val next = ItemStack(Material.SPECTRAL_ARROW, 1).apply {
-                editMeta { m -> m.displayName(Component.text("Next ->", NamedTextColor.WHITE).decoration(TextDecoration.ITALIC, false)) }
-            }
-            inv.setItem(50, next)
+            inv.setItem(PhoneUiHelper.slot(5, 5), PhoneUiHelper.acceptButton("Next Page ->", "Page ${safePage + 2}/$totalPages", "View more city markers."))
         }
-        val close = ItemStack(Material.BARRIER, 1).apply {
-            editMeta { m -> m.displayName(Component.text("Close", RED, TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false)) }
-        }
-        inv.setItem(53, close)
+        inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
 
         player.openInventory(inv)
         playClick(player, 1.15f)
@@ -335,18 +318,18 @@ object MapAppManager : Listener {
         if (event.clickedInventory != event.view.topInventory) return
 
         when (event.slot) {
-            0 -> {
+            PhoneUiHelper.slot(0, 2) -> {
                 player.closeInventory()
                 AerialMapManager.enterAerialMap(player)
             }
-            8 -> {
+            PhoneUiHelper.slot(0, 6) -> {
                 player.closeInventory()
                 giveLiveGpsMapItem(player)
             }
-            45 -> PhoneManager.openHome(player)
-            48 -> if (holder.page > 0) openMapGui(player, holder.page - 1)
-            50 -> openMapGui(player, holder.page + 1)
-            53 -> player.closeInventory()
+            PhoneUiHelper.slot(5, 2) -> PhoneManager.openHome(player)
+            PhoneUiHelper.slot(5, 3) -> if (holder.page > 0) openMapGui(player, holder.page - 1)
+            PhoneUiHelper.slot(5, 5) -> openMapGui(player, holder.page + 1)
+            PhoneUiHelper.slot(5, 6) -> player.closeInventory()
         }
     }
 

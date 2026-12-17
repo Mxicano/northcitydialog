@@ -33,7 +33,7 @@ jobs:
           python3 - <<'EOF'
           import pathlib, zipfile
 
-          jar_path = pathlib.Path("build/libs/NorthCityDialog-4.2.0.jar")
+          jar_path = pathlib.Path("build/libs/NorthCityDialog-4.6.0.jar")
           assert jar_path.exists(), f"Missing JAR at {jar_path}"
           with zipfile.ZipFile(jar_path, "r") as zf:
               names = set(zf.namelist())
@@ -47,7 +47,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: NorthCityDialog-Paper-1.21.4-JAR
-          path: build/libs/NorthCityDialog-4.2.0.jar
+          path: build/libs/NorthCityDialog-4.6.0.jar
 
       - name: Publish JAR to dist branch (Auto-Builder)
         run: |

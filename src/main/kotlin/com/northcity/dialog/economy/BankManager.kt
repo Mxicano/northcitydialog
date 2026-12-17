@@ -351,7 +351,11 @@ object BankManager : Listener {
     // ==========================================================
     fun openBankAppGui(player: Player) {
         val holder = BankMenuHolder("BANK_APP")
-        val inv = Bukkit.createInventory(holder, 36, Component.text("Bank & Laundering App", BLUE))
+        val inv = Bukkit.createInventory(
+            holder,
+            54,
+            com.northcity.dialog.phone.PhoneUiHelper.buildTitle(com.northcity.dialog.phone.PhoneUiHelper.UI_BANK, "Bank & Launder", BLUE)
+        )
         holder.inv = inv
 
         val sym = DialogConfig.moneyHud.currencySymbol
@@ -359,7 +363,7 @@ object BankManager : Listener {
         val cash = MoneyHook.resolveNumericBalance(player, DialogConfig.moneyHud.cashPlaceholder, true)
         val remLimit = getWeeklyDepositRemaining(player.uniqueId)
 
-        // Slot 4: Balance Overview
+        // Row 0 Center (0, 4): Balance Overview
         val overview = Schedule1Catalog.createItem("cash_bundle", 1) ?: ItemStack(Material.EMERALD, 1)
         overview.editMeta { m ->
             FarmingItems.applySchedule1Tooltip(
@@ -370,10 +374,15 @@ object BankManager : Listener {
                 description = "Visit any city ATM to deposit/withdraw Cash, or run your owned laundering fronts below to convert Cash into clean Bank funds."
             )
         }
-        inv.setItem(4, overview)
+        inv.setItem(com.northcity.dialog.phone.PhoneUiHelper.slot(0, 4), overview)
 
-        // Row 2 (Slots 10, 12, 14, 16): All 4 Laundering Businesses!
-        val bizSlots = listOf(10, 12, 14, 16)
+        // Row 2 (2,2 / 2,3 / 2,5 / 2,6): All 4 Laundering Businesses inside Vertical Phone!
+        val bizSlots = listOf(
+            com.northcity.dialog.phone.PhoneUiHelper.slot(2, 2),
+            com.northcity.dialog.phone.PhoneUiHelper.slot(2, 3),
+            com.northcity.dialog.phone.PhoneUiHelper.slot(2, 5),
+            com.northcity.dialog.phone.PhoneUiHelper.slot(2, 6)
+        )
         val now = System.currentTimeMillis()
         for ((i, biz) in LaunderingBusiness.entries.withIndex()) {
             val slot = bizSlots[i]
@@ -426,18 +435,13 @@ object BankManager : Listener {
             holder.slotActionMap[slot] = "biz:${biz.id}"
         }
 
-        // Bottom Bar
-        val back = ItemStack(Material.ARROW, 1).apply {
-            editMeta { m -> m.displayName(Component.text("<- Phone Home", ACCENT, TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false)) }
-        }
-        inv.setItem(27, back)
-        holder.slotActionMap[27] = "home"
-
-        val close = ItemStack(Material.BARRIER, 1).apply {
-            editMeta { m -> m.displayName(Component.text("Close", RED, TextDecoration.BOLD).decoration(TextDecoration.ITALIC, false)) }
-        }
-        inv.setItem(35, close)
-        holder.slotActionMap[35] = "close"
+        // Row 5 Dock inside Vertical Phone: Back (5,2) & Close (5,6)
+        val backSlot = com.northcity.dialog.phone.PhoneUiHelper.slot(5, 2)
+        val closeSlot = com.northcity.dialog.phone.PhoneUiHelper.slot(5, 6)
+        inv.setItem(backSlot, com.northcity.dialog.phone.PhoneUiHelper.backButton("Phone Home"))
+        holder.slotActionMap[backSlot] = "home"
+        inv.setItem(closeSlot, com.northcity.dialog.phone.PhoneUiHelper.closeButton("Close"))
+        holder.slotActionMap[closeSlot] = "close"
 
         player.openInventory(inv)
     }

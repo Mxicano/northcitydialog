@@ -27,11 +27,12 @@ import org.bukkit.NamespacedKey
 import org.bukkit.Particle
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Display
-import org.bukkit.entity.EntityType
+import com.northcity.dialog.compat.FancyNpcsHook
+import com.northcity.dialog.compat.ManagedNpcRole
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.entity.TextDisplay
-import org.bukkit.entity.Villager
+import java.util.Locale
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.HandlerList
@@ -45,8 +46,6 @@ import org.bukkit.inventory.ItemStack
 import org.bukkit.util.Transformation
 import org.joml.AxisAngle4f
 import org.joml.Vector3f
-import org.bukkit.event.entity.EntityDamageEvent
-import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.persistence.PersistentDataType
@@ -154,7 +153,7 @@ object SupplierManager : Listener {
         tickTask?.cancel()
         tickTask = null
         for (m in activeMeetups.values) {
-            Bukkit.getEntity(m.entityUuid)?.remove()
+            FancyNpcsHook.removeManagedNpcByUuid(m.entityUuid)
             m.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
         }
         for (st in stashes.values) {
@@ -319,7 +318,7 @@ object SupplierManager : Listener {
         while (iter.hasNext()) {
             val (_, m) = iter.next()
             if (m.playerUuid == playerUuid) {
-                Bukkit.getEntity(m.entityUuid)?.remove()
+                FancyNpcsHook.removeManagedNpcByUuid(m.entityUuid)
                 m.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
                 iter.remove()
             }
@@ -427,12 +426,51 @@ object SupplierManager : Listener {
         event.player.sendMessage(Component.text("[Wall Stash] Removed stash '${st.id}'.", NamedTextColor.YELLOW))
     }
 
-    fun addMeetupSpot(id: String, label: String, loc: Location): MeetupSpot {
+    fun addMeetupSpot(id: String, label: String, loc: Location, regionOverride: String? = null): MeetupSpot {
         val clean = id.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_")
-        val rec = MeetupSpot(clean, label.ifBlank { clean }, loc.world.name, loc.x, loc.y, loc.z, loc.yaw)
+        val detectedRegion = regionOverride?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: com.northcity.dialog.compat.WorldGuardHook.primaryRegionName(loc).lowercase().takeIf { it != "wilderness" }
+            ?: ""
+        val rec = MeetupSpot(clean, label.ifBlank { clean }, loc.world.name, loc.x, loc.y, loc.z, loc.yaw, detectedRegion)
         meetupSpots[clean] = rec
         saveMeetupSpots()
         return rec
+    }
+
+    fun setMeetupSpotRegion(id: String, regionId: String): Boolean {
+        val key = id.trim().lowercase()
+        val old = meetupSpots[key] ?: return false
+        meetupSpots[key] = old.copy(regionId = regionId.trim().lowercase())
+        saveMeetupSpots()
+        return true
+    }
+
+    fun allMeetupSpotsInRegion(worldName: String, regionId: String): List<MeetupSpot> {
+        val target = regionId.trim().lowercase()
+        if (target.isBlank()) return emptyList()
+        return meetupSpots.values.filter { spot ->
+            if (!spot.worldName.equals(worldName, ignoreCase = true)) return@filter false
+            if (spot.regionId.equals(target, ignoreCase = true)) return@filter true
+            val loc = spot.toLocation() ?: return@filter false
+            target in com.northcity.dialog.compat.WorldGuardHook.getRegionIdsAt(loc)
+        }
+    }
+
+    fun pickMeetupSpotForRegion(worldName: String, regionId: String?, nearLoc: Location? = null): MeetupSpot? {
+        if (!regionId.isNullOrBlank()) {
+            val exact = allMeetupSpotsInRegion(worldName, regionId)
+            if (exact.isNotEmpty()) return exact[rng.nextInt(exact.size)]
+        }
+        val worldSpots = meetupSpots.values.filter { it.worldName.equals(worldName, ignoreCase = true) }
+        if (worldSpots.isEmpty()) return null
+        if (nearLoc != null && nearLoc.world.name.equals(worldName, ignoreCase = true)) {
+            val nearby = worldSpots.filter { sp ->
+                val l = sp.toLocation() ?: return@filter false
+                l.distanceSquared(nearLoc) <= 120.0 * 120.0
+            }
+            if (nearby.isNotEmpty()) return nearby[rng.nextInt(nearby.size)]
+        }
+        return worldSpots[rng.nextInt(worldSpots.size)]
     }
 
     fun removeMeetupSpot(id: String): Boolean {
@@ -472,8 +510,7 @@ object SupplierManager : Listener {
     fun isFaceToFaceUnlocked(playerUuid: UUID, supplierId: String): Boolean =
         getTrust(playerUuid, supplierId) > 90
 
-    fun isMeetupSupplierNpc(entity: LivingEntity): Boolean =
-        entity.persistentDataContainer.has(supplierMeetupKey, PersistentDataType.STRING)
+    fun isMeetupSupplierNpc(entity: LivingEntity): Boolean = false
 
     // ==========================================================
     // 2. Ordering Seeds / Supplies via Phone (Requires >=1 Stash in World!)
@@ -616,17 +653,19 @@ object SupplierManager : Listener {
         val loc = spot.toLocation() ?: return false
         val durationSec = DialogConfig.phone.supplierMeetupDurationSeconds
 
-        val npc = loc.world.spawnEntity(loc, EntityType.VILLAGER) as Villager
-        npc.profession = Villager.Profession.FARMER
-        npc.setAI(false)
-        npc.isSilent = true
-        npc.isInvulnerable = true
-        npc.isCollidable = false
-        npc.isPersistent = false
-        npc.customName(Component.text(sup.name, sup.accentColor, TextDecoration.BOLD))
-        npc.isCustomNameVisible = false
-        npc.setRotation(spot.yaw, 0f)
-        npc.persistentDataContainer.set(supplierMeetupKey, PersistentDataType.STRING, "${player.uniqueId}:${sup.id}")
+        val hex = String.format(Locale.US, "#%06X", sup.accentColor.value())
+        val npc = FancyNpcsHook.spawnManagedNpc(
+            key = "nc_sup_${player.uniqueId.toString().take(8)}_${sup.id}",
+            role = ManagedNpcRole.SUPPLIER_MEETUP,
+            refId = "${player.uniqueId}:${sup.id}",
+            displayName = sup.name,
+            miniMessageName = "<$hex><bold>${sup.name}",
+            jobId = "supplier",
+            location = loc,
+            skin = "",
+            stealable = false,
+            turnToPlayer = true
+        )
 
         val holo = loc.world.spawn(loc.clone().add(0.0, 2.35, 0.0), TextDisplay::class.java) { td ->
             SafeStorage.tagManagedDisplay(td)
@@ -647,7 +686,7 @@ object SupplierManager : Listener {
             playerUuid = player.uniqueId,
             spotId = spot.id,
             spotLabel = spot.label,
-            entityUuid = npc.uniqueId,
+            entityUuid = npc.entityUuid,
             holoUuid = holo.uniqueId,
             expiresAtMs = System.currentTimeMillis() + (durationSec * 1000L)
         )
@@ -671,7 +710,7 @@ object SupplierManager : Listener {
             val (_, m) = iter.next()
             val remSec = (m.expiresAtMs - now) / 1000L
             if (remSec <= 0L) {
-                Bukkit.getEntity(m.entityUuid)?.remove()
+                FancyNpcsHook.removeManagedNpcByUuid(m.entityUuid)
                 m.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
                 iter.remove()
                 val supName = getSupplier(m.supplierId)?.name ?: m.supplierId
@@ -753,18 +792,11 @@ object SupplierManager : Listener {
         )
     }
 
-    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
-    fun onInteractMeetupSupplier(event: PlayerInteractEntityEvent) {
-        if (event.hand != EquipmentSlot.HAND) return
-        val living = event.rightClicked as? LivingEntity ?: return
-        val tag = living.persistentDataContainer.get(supplierMeetupKey, PersistentDataType.STRING) ?: return
-        event.isCancelled = true
-
+    fun handleMeetupSupplierInteract(player: Player, tag: String, npcLocation: Location) {
         val parts = tag.split(":")
         if (parts.size != 2) return
         val ownerUuid = runCatching { UUID.fromString(parts[0]) }.getOrNull() ?: return
         val supId = parts[1]
-        val player = event.player
 
         if (player.uniqueId != ownerUuid) {
             player.sendMessage(Component.text("[Supplier] I'm waiting for someone else. Keep walking.", RED))
@@ -772,14 +804,26 @@ object SupplierManager : Listener {
             return
         }
 
-        com.northcity.dialog.npc.NpcVoiceManager.speak(player, com.northcity.dialog.npc.NpcVoiceType.SUPPLIER, supId, living.location)
-        PhoneManager.openSupplierDirectMeetupMenu(player, supId)
-    }
-
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    fun onMeetupSupplierDamage(event: EntityDamageEvent) {
-        val living = event.entity as? LivingEntity ?: return
-        if (isMeetupSupplierNpc(living)) event.isCancelled = true
+        val sup = getSupplier(supId) ?: return
+        com.northcity.dialog.npc.NpcVoiceManager.speak(player, com.northcity.dialog.npc.NpcVoiceType.SUPPLIER, supId, npcLocation)
+        val theme = DialogConfig.themeForSpeaker(sup.name)
+        val session = com.northcity.dialog.session.DialogSession(
+            player = player,
+            theme = theme,
+            rawSpeakerName = sup.name,
+            rawText = "Good to finally meet face-to-face, ${player.name}. Since you've earned my trust, I'll cut you 10% off direct handovers right here.",
+            rawOptions = listOf(
+                "Buy Supplies Directly (-10% Loyal Cut)",
+                "Leave (Nevermind)"
+            ),
+            origin = player.location.clone(),
+            onSelectOption = { idx ->
+                if (idx == 0) PhoneManager.openSupplierDirectMeetupMenu(player, supId)
+            },
+            onAdvance = {},
+            onCancel = {}
+        )
+        DialogManager.start(session)
     }
 
     @EventHandler
@@ -789,7 +833,7 @@ object SupplierManager : Listener {
         while (iter.hasNext()) {
             val (_, m) = iter.next()
             if (m.playerUuid == uid) {
-                Bukkit.getEntity(m.entityUuid)?.remove()
+                FancyNpcsHook.removeManagedNpcByUuid(m.entityUuid)
                 m.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
                 iter.remove()
             }
@@ -855,7 +899,8 @@ object SupplierManager : Listener {
                 x = s.getDouble("x"),
                 y = s.getDouble("y"),
                 z = s.getDouble("z"),
-                yaw = s.getDouble("yaw", 0.0).toFloat()
+                yaw = s.getDouble("yaw", 0.0).toFloat(),
+                regionId = s.getString("region-id") ?: ""
             )
         }
     }
@@ -870,6 +915,7 @@ object SupplierManager : Listener {
             yaml.set("$p.y", sp.y)
             yaml.set("$p.z", sp.z)
             yaml.set("$p.yaw", sp.yaw.toDouble())
+            yaml.set("$p.region-id", sp.regionId)
         }
         SafeStorage.saveYamlAsync(spotsFile, yaml)
     }

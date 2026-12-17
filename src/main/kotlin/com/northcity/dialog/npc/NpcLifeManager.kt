@@ -17,19 +17,15 @@ import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.World
 import org.bukkit.configuration.file.YamlConfiguration
-import org.bukkit.entity.EntityType
+import com.northcity.dialog.compat.FancyNpcsHook
+import com.northcity.dialog.compat.ManagedNpcRole
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
-import org.bukkit.entity.Villager
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
-import org.bukkit.event.entity.EntityDeathEvent
-import org.bukkit.event.player.PlayerInteractEntityEvent
-import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
-import org.bukkit.inventory.meta.LeatherArmorMeta
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import org.bukkit.scheduler.BukkitTask
@@ -111,8 +107,8 @@ object NpcLifeManager : Listener {
 
     private fun despawnManagedEntities() {
         for (state in runtimeStates.values) {
-            val uid = state.entityUuid ?: continue
-            Bukkit.getEntity(uid)?.remove()
+            state.fancyKey?.let { FancyNpcsHook.removeManagedNpc(it) }
+            state.fancyKey = null
             state.entityUuid = null
         }
     }
@@ -183,66 +179,209 @@ object NpcLifeManager : Listener {
      * Checks if a Police Officer is currently disarmed (either because they were killed within
      * the last 6 in-game days, OR their pistol was stolen from their pockets today).
      */
-    fun isCopDisarmed(entity: LivingEntity): Boolean {
-        val currentDay = currentInGameDay(entity.world)
-        val pid = getProfileId(entity)
-        if (pid != null) {
-            val st = runtimeStates[pid]
-            if (st != null && st.isDisarmed(currentDay)) return true
-        }
-        val pdcUntil = entity.persistentDataContainer.get(disarmedUntilKey, PersistentDataType.LONG) ?: 0L
-        return pdcUntil > currentDay
+    fun isProfileDisarmed(profileId: String, currentDay: Long): Boolean {
+        val st = runtimeStates[profileId.lowercase()] ?: return false
+        return st.isDisarmed(currentDay)
     }
 
-    fun disarmCopUntilDay(entity: LivingEntity, untilDay: Long) {
-        val pid = getProfileId(entity)
-        if (pid != null) {
-            val st = runtimeStates[pid]
-            if (st != null && untilDay > st.disarmedUntilDay) {
-                st.disarmedUntilDay = untilDay
-                savePersistedState()
-            }
+    fun disarmProfileUntilDay(profileId: String, untilDay: Long) {
+        val st = runtimeStates[profileId.lowercase()] ?: return
+        if (untilDay > st.disarmedUntilDay) {
+            st.disarmedUntilDay = untilDay
+            savePersistedState()
         }
-        val existing = entity.persistentDataContainer.get(disarmedUntilKey, PersistentDataType.LONG) ?: 0L
-        if (untilDay > existing) {
-            entity.persistentDataContainer.set(disarmedUntilKey, PersistentDataType.LONG, untilDay)
-        }
-        updateCopHeldGear(entity, disarmed = true)
     }
 
-    fun updateCopHeldGear(cop: LivingEntity, disarmed: Boolean) {
-        val eq = cop.equipment ?: return
-        if (disarmed) {
-            // Unarmed / baton-only while within 6-day penalty
-            val baton = ItemStack(Material.STICK).apply {
-                editMeta { m -> m.displayName(Component.text("Police Baton (No Sidearm)", NamedTextColor.GRAY)) }
-            }
-            eq.setItemInMainHand(baton)
+    fun onFancyLifeNpcKilled(profileId: String, killer: Player, currentDay: Long) {
+        val state = runtimeStates[profileId.lowercase()] ?: return
+        val profile = profiles[profileId.lowercase()] ?: return
+        val cfg = DialogConfig.npcLife
+        state.entityUuid = null
+        state.fancyKey = null
+        state.deadUntilEpochMs = System.currentTimeMillis() + (cfg.respawnDelayMinutes * 60_000L)
+        if (profile.role == NpcRole.COP) {
+            state.disarmedUntilDay = currentDay + cfg.copDisarmedInGameDays
+        }
+        savePersistedState()
+
+        if (profile.role == NpcRole.COP) {
+            killer.sendMessage(
+                Component.text("[NorthCity] ", TextColor.color(0xFF5E5E), TextDecoration.BOLD)
+                    .append(Component.text("${profile.name} was killed. Respawn: ${cfg.respawnDelayMinutes}m (Unarmed for ${cfg.copDisarmedInGameDays} in-game days).", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
+            )
         } else {
-            val taser = ItemStack(Material.LIGHTNING_ROD).apply {
-                editMeta { m -> m.displayName(Component.text("Police Taser", TextColor.color(0x56B4FF))) }
+            killer.sendMessage(
+                Component.text("[NorthCity] ", TextColor.color(0xFCC860), TextDecoration.BOLD)
+                    .append(Component.text("${profile.name} was killed and will return in ${cfg.respawnDelayMinutes} minutes.", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
+            )
+        }
+    }
+
+    fun getCurrentLocationOf(profileId: String): Location? {
+        val key = profileId.lowercase()
+        val state = runtimeStates[key]
+        if (state != null) {
+            state.fancyKey?.let { FancyNpcsHook.getManagedByKey(it)?.location }?.let { return it.clone() }
+            state.virtualLocation()?.let { return it.clone() }
+        }
+        val profile = profiles[key] ?: return null
+        return WaypointGraph.get(profile.homeNodeId)?.toLocation()?.clone()
+    }
+
+    fun isProfileOnMeetup(profileId: String): Boolean =
+        runtimeStates[profileId.lowercase()]?.hasMeetupOverride() == true
+
+    fun isMeetupArrived(profileId: String): Boolean =
+        runtimeStates[profileId.lowercase()]?.meetupOverrideArrived == true
+
+    fun startMeetupWalk(profileId: String, orderId: String, destination: Location, label: String): Boolean {
+        val key = profileId.lowercase()
+        val profile = profiles[key] ?: return false
+        val state = runtimeStates.computeIfAbsent(key) {
+            val homeLoc = WaypointGraph.get(profile.homeNodeId)?.toLocation()
+            NpcRuntimeState(
+                profileId = key,
+                currentNodeId = profile.homeNodeId,
+                targetNodeId = profile.homeNodeId,
+                worldName = homeLoc?.world?.name ?: destination.world.name,
+                virtualX = homeLoc?.x ?: destination.x,
+                virtualY = homeLoc?.y ?: destination.y,
+                virtualZ = homeLoc?.z ?: destination.z
+            )
+        }
+        val startLoc = getCurrentLocationOf(key) ?: destination
+        val routeLocs = WaypointGraph.findPathBetweenLocations(startLoc, destination)
+        val totalDist = WaypointGraph.totalDistance(routeLocs, startFrom = startLoc)
+
+        state.meetupOverrideOrderId = orderId
+        state.meetupOverrideDest = destination.clone()
+        state.meetupOverrideLabel = label
+        state.meetupOverrideArrived = false
+        state.meetupOverrideWaypoints = routeLocs.toMutableList()
+        state.meetupOverrideIndex = 0
+        state.meetupOverrideStartedMs = System.currentTimeMillis()
+        state.meetupOverrideTotalDist = totalDist.coerceAtLeast(1.0)
+        state.meetupLastX = startLoc.x
+        state.meetupLastZ = startLoc.z
+        state.meetupStuckTicks = 0
+        state.isInsideHome = false
+        state.currentActivity = "Walking to meetup ($label)"
+        state.worldName = startLoc.world.name
+        state.virtualX = startLoc.x
+        state.virtualY = startLoc.y
+        state.virtualZ = startLoc.z
+
+        // Materialize immediately if near a player OR right away so players can follow them out of their workplace!
+        val currentDay = currentInGameDay(destination.world)
+        val fKey = state.fancyKey ?: "nc_life_${profile.id}"
+        if (FancyNpcsHook.getManagedByKey(fKey) == null) {
+            spawnManagedNpc(profile, state, startLoc, currentDay)
+        }
+        return true
+    }
+
+    fun clearMeetupOverride(profileId: String) {
+        val key = profileId.lowercase()
+        val state = runtimeStates[key] ?: return
+        if (state.meetupOverrideOrderId == null) return
+        val lastPos = getCurrentLocationOf(key)
+        state.meetupOverrideOrderId = null
+        state.meetupOverrideDest = null
+        state.meetupOverrideLabel = ""
+        state.meetupOverrideArrived = false
+        state.meetupOverrideWaypoints.clear()
+        state.meetupOverrideIndex = 0
+        state.meetupStuckTicks = 0
+        // Force schedule tick to recalculate shortest walk route BACK to their workplace/home!
+        if (lastPos != null) {
+            WaypointGraph.nearestNode(lastPos, 160.0)?.let { state.currentNodeId = it.id }
+            state.worldName = lastPos.world.name
+            state.virtualX = lastPos.x
+            state.virtualY = lastPos.y
+            state.virtualZ = lastPos.z
+        }
+        state.targetNodeId = ""
+    }
+
+    fun setProfileRegion(profileId: String, regionId: String): Boolean {
+        val key = profileId.lowercase()
+        val profile = profiles[key] ?: return false
+        val clean = regionId.trim().lowercase()
+        profiles[key] = profile.copy(regionId = clean)
+        val f = File(plugin.dataFolder, "npcs/$key.yml")
+        if (f.exists()) {
+            val yaml = YamlConfiguration.loadConfiguration(f)
+            yaml.set("region-id", clean)
+            runCatching { yaml.save(f) }
+        }
+        return true
+    }
+
+    fun setProfileSkin(profileId: String, skin: String): Boolean {
+        val key = profileId.lowercase()
+        val profile = profiles[key] ?: return false
+        val clean = skin.trim()
+        profiles[key] = profile.copy(skin = clean)
+        val f = File(plugin.dataFolder, "npcs/$key.yml")
+        if (f.exists()) {
+            val yaml = YamlConfiguration.loadConfiguration(f)
+            yaml.set("skin", clean)
+            runCatching { yaml.save(f) }
+        }
+        val state = runtimeStates[key]
+        if (state != null && state.fancyKey != null) {
+            val loc = getCurrentLocationOf(key)
+            if (loc != null) {
+                ensureDespawned(state)
+                spawnManagedNpc(profiles[key]!!, state, loc, currentInGameDay(loc.world))
             }
-            eq.setItemInMainHand(taser)
+        }
+        return true
+    }
+
+    fun handleFancyLifeInteract(player: Player, profileId: String, npcLocation: Location) {
+        val profile = profiles[profileId.lowercase()] ?: return
+        // PRIORITY 1: Active scheduled meetup order (either walking en route OR waiting at meetup spot!)
+        val activeOrd = com.northcity.dialog.phone.CustomerOrderManager.findActiveOrderForLifeNpc(player.uniqueId, profile.id)
+        if (activeOrd != null) {
+            val cust = com.northcity.dialog.phone.CustomerOrderManager.getCustomer(activeOrd.customerId)
+            if (cust != null) {
+                com.northcity.dialog.phone.CustomerOrderManager.openCustomerDialog(player, cust, null, npcLocation, specificOrder = activeOrd)
+                return
+            }
+        }
+        NpcVoiceManager.speakForJob(player, profile.jobId, profile.name, npcLocation)
+        if (!profile.shopId.isNullOrBlank() && com.northcity.dialog.shop.ShopManager.openShopDialog(player, profile.shopId, npcLocation)) {
+            return
+        }
+        if (profile.jobId.equals("homeless", ignoreCase = true)) {
+            NpcAmbientAiManager.openHomelessBegDialog(player, "nc_life_${profile.id}", profile.name, npcLocation)
+            return
+        }
+        if (!profile.dialogueId.isNullOrBlank() && DialogueRegistry.get(profile.dialogueId) != null) {
+            DialogueRegistry.start(plugin, player, profile.dialogueId)
+        } else {
+            val theme = DialogConfig.themeForSpeaker(profile.name)
+            val greeting = NpcAmbientAiManager.buildContextualDialogue(player, profile)
+            val session = DialogSession(
+                player = player,
+                theme = theme,
+                rawSpeakerName = profile.name,
+                rawText = greeting,
+                rawOptions = listOf("Leave (Nevermind)"),
+                origin = player.location.clone(),
+                onSelectOption = {},
+                onAdvance = {},
+                onCancel = {}
+            )
+            DialogManager.start(session)
         }
     }
 
     /**
      * Returns all currently spawned, living, managed Police Officers in the given world.
      */
-    fun getLivingManagedCops(world: World): List<LivingEntity> {
-        val out = mutableListOf<LivingEntity>()
-        for (profile in profiles.values) {
-            if (profile.role != NpcRole.COP) continue
-            val state = runtimeStates[profile.id] ?: continue
-            if (state.isDead() || state.isInsideHome) continue
-            val uid = state.entityUuid ?: continue
-            val ent = Bukkit.getEntity(uid) as? LivingEntity ?: continue
-            if (!ent.isDead && ent.world == world) {
-                out.add(ent)
-            }
-        }
-        return out
-    }
+    fun getLivingManagedCops(world: World): List<LivingEntity> = emptyList()
 
     fun forceRespawn(profileId: String): Boolean {
         val key = profileId.lowercase()
@@ -358,11 +497,58 @@ object NpcLifeManager : Listener {
             if (profile.role == NpcRole.COP && state.disarmedUntilDay > 0L && currentDay >= state.disarmedUntilDay) {
                 state.disarmedUntilDay = 0L
                 savePersistedState()
-                state.entityUuid?.let { Bukkit.getEntity(it) as? LivingEntity }?.let { cop ->
-                    cop.persistentDataContainer.remove(disarmedUntilKey)
-                    updateCopHeldGear(cop, disarmed = false)
+                state.fancyKey?.let { FancyNpcsHook.getManagedByKey(it) }?.let { cop ->
+                    cop.disarmedUntilDay = 0L
                 }
                 plugin.logger.info("[NorthCityLife] Officer ${profile.name} regained their service pistol after 6 in-game days.")
+            }
+
+            // 2.5 Meetup Override Priority! (NPC temporarily leaves work/home to walk to a customer order meetup!)
+            if (state.hasMeetupOverride()) {
+                val dest = state.meetupOverrideDest!!
+                val fKey = state.fancyKey ?: "nc_life_${profile.id}"
+                val vLoc = state.virtualLocation() ?: dest
+                val playerNear = dest.world.players.any { p ->
+                    p.location.distanceSquared(vLoc) <= radiusSq || p.location.distanceSquared(dest) <= radiusSq
+                }
+                if (playerNear) {
+                    if (FancyNpcsHook.getManagedByKey(fKey) == null) {
+                        spawnManagedNpc(profile, state, vLoc, currentDay)
+                    } else {
+                        FancyNpcsHook.getManagedByKey(fKey)?.let { m ->
+                            state.virtualX = m.location.x
+                            state.virtualY = m.location.y
+                            state.virtualZ = m.location.z
+                            state.worldName = m.location.world.name
+                        }
+                    }
+                } else {
+                    // Hybrid virtual walk progress so NPC arrives accurately on time even with unloaded chunks!
+                    ensureDespawned(state)
+                    if (!state.meetupOverrideArrived) {
+                        val elapsedSec = ((nowMs - state.meetupOverrideStartedMs) / 1000.0).coerceAtLeast(0.0)
+                        val speedBps = com.northcity.dialog.config.DialogConfig.phone.meetupWalkSpeedBpt * 20.0
+                        val walkedDist = elapsedSec * speedBps
+                        if (walkedDist >= state.meetupOverrideTotalDist) {
+                            state.meetupOverrideArrived = true
+                            state.virtualX = dest.x
+                            state.virtualY = dest.y
+                            state.virtualZ = dest.z
+                            state.worldName = dest.world.name
+                            state.meetupOverrideIndex = state.meetupOverrideWaypoints.size
+                        } else if (state.meetupOverrideWaypoints.isNotEmpty()) {
+                            val ratio = (walkedDist / state.meetupOverrideTotalDist.coerceAtLeast(1.0)).coerceIn(0.0, 1.0)
+                            val targetIdx = (ratio * state.meetupOverrideWaypoints.lastIndex).toInt().coerceIn(0, state.meetupOverrideWaypoints.lastIndex)
+                            val pt = state.meetupOverrideWaypoints[targetIdx]
+                            state.meetupOverrideIndex = targetIdx
+                            state.virtualX = pt.x
+                            state.virtualY = pt.y
+                            state.virtualZ = pt.z
+                            state.worldName = pt.world.name
+                        }
+                    }
+                }
+                continue
             }
 
             // 3. Determine active schedule entry for current in-game clock time
@@ -408,15 +594,15 @@ object NpcLifeManager : Listener {
             }
 
             if (playerNearby) {
-                val ent = state.entityUuid?.let { Bukkit.getEntity(it) as? LivingEntity }
-                if (ent == null || ent.isDead || !ent.isValid) {
+                val fKey = state.fancyKey ?: "nc_life_${profile.id}"
+                val managed = FancyNpcsHook.getManagedByKey(fKey)
+                if (managed == null) {
                     spawnManagedNpc(profile, state, vLoc, currentDay)
                 } else {
-                    // Sync virtual position from physical entity
-                    state.virtualX = ent.location.x
-                    state.virtualY = ent.location.y
-                    state.virtualZ = ent.location.z
-                    state.worldName = ent.world.name
+                    state.virtualX = managed.location.x
+                    state.virtualY = managed.location.y
+                    state.virtualZ = managed.location.z
+                    state.worldName = managed.location.world.name
                 }
             } else {
                 // No players nearby: despawn entity & advance virtually straight to scheduled node
@@ -436,21 +622,79 @@ object NpcLifeManager : Listener {
         for (profile in profiles.values) {
             val state = runtimeStates[profile.id] ?: continue
             if (state.isDead() || state.isInsideHome) continue
-            val uid = state.entityUuid ?: continue
-            val ent = Bukkit.getEntity(uid) as? LivingEntity ?: continue
-            if (ent.isDead || !ent.isValid) continue
+            val fKey = state.fancyKey ?: continue
+            val managed = FancyNpcsHook.getManagedByKey(fKey) ?: continue
 
-            // Don't override NPC movement if they are actively chasing a thief, calling police, or pursuing a wanted player!
-            if (StealManager.isNpcBusy(uid) || PoliceWantedManager.isCopBusy(uid)) continue
+            if (StealManager.isNpcBusy(managed.entityUuid) || PoliceWantedManager.isCopBusy(managed.key)) continue
+
+            // Drive active Meetup Override walk (smooth FancyNpc walking + anti-stuck recovery!)
+            if (state.hasMeetupOverride()) {
+                val dest = state.meetupOverrideDest!!
+                if (state.meetupOverrideArrived) {
+                    continue
+                }
+                val meetupSpeed = com.northcity.dialog.config.DialogConfig.phone.meetupWalkSpeedBpt
+                val nextPt = state.meetupOverrideWaypoints.getOrNull(state.meetupOverrideIndex) ?: dest
+                if (nextPt.world != managed.location.world) {
+                    state.meetupOverrideArrived = true
+                    continue
+                }
+                val dx = nextPt.x - managed.location.x
+                val dz = nextPt.z - managed.location.z
+                val distSq = dx * dx + dz * dz
+                if (distSq <= 1.8 * 1.8) {
+                    if (state.meetupOverrideIndex < state.meetupOverrideWaypoints.size - 1) {
+                        state.meetupOverrideIndex++
+                        state.meetupStuckTicks = 0
+                    } else {
+                        state.meetupOverrideArrived = true
+                        state.currentActivity = "Waiting at meetup (${state.meetupOverrideLabel})"
+                        FancyNpcsHook.moveManagedNpc(managed.key, dest.clone().apply { yaw = managed.location.yaw })
+                    }
+                    continue
+                }
+                // Check final arrival directly if already close to destination
+                val finalDx = dest.x - managed.location.x
+                val finalDz = dest.z - managed.location.z
+                if (finalDx * finalDx + finalDz * finalDz <= 2.1 * 2.1) {
+                    state.meetupOverrideArrived = true
+                    state.currentActivity = "Waiting at meetup (${state.meetupOverrideLabel})"
+                    continue
+                }
+                FancyNpcsHook.stepMoveTowards(managed.key, nextPt, meetupSpeed)
+                val movedSq = (managed.location.x - state.meetupLastX) * (managed.location.x - state.meetupLastX) +
+                    (managed.location.z - state.meetupLastZ) * (managed.location.z - state.meetupLastZ)
+                state.meetupLastX = managed.location.x
+                state.meetupLastZ = managed.location.z
+                if (movedSq < 0.0004) {
+                    state.meetupStuckTicks++
+                    if (state.meetupStuckTicks >= 60) {
+                        state.meetupStuckTicks = 0
+                        if (state.meetupOverrideIndex < state.meetupOverrideWaypoints.size - 1) {
+                            state.meetupOverrideIndex++
+                            FancyNpcsHook.moveManagedNpc(managed.key, state.meetupOverrideWaypoints[state.meetupOverrideIndex])
+                        } else {
+                            state.meetupOverrideArrived = true
+                            FancyNpcsHook.moveManagedNpc(managed.key, dest)
+                        }
+                    }
+                } else {
+                    state.meetupStuckTicks = 0
+                }
+                state.virtualX = managed.location.x
+                state.virtualY = managed.location.y
+                state.virtualZ = managed.location.z
+                continue
+            }
 
             val nextNodeId = state.activeRoute.getOrNull(state.routeIndex) ?: continue
             val nextNode = WaypointGraph.get(nextNodeId) ?: continue
             val dest = nextNode.toLocation() ?: continue
-            if (dest.world != ent.world) continue
+            if (dest.world != managed.location.world) continue
 
-            val delta = dest.toVector().subtract(ent.location.toVector())
-            val horiz = delta.clone().setY(0.0)
-            val distSq = horiz.lengthSquared()
+            val dx = dest.x - managed.location.x
+            val dz = dest.z - managed.location.z
+            val distSq = dx * dx + dz * dz
 
             if (distSq <= 1.25 * 1.25) {
                 state.currentNodeId = nextNodeId
@@ -460,11 +704,7 @@ object NpcLifeManager : Listener {
                 continue
             }
 
-            val dir = horiz.normalize()
-            val rotLoc = ent.location.clone().setDirection(dir)
-            ent.setRotation(rotLoc.yaw, 0f)
-            val curVel = ent.velocity
-            ent.velocity = Vector(dir.x * speed, curVel.y, dir.z * speed)
+            FancyNpcsHook.stepMoveTowards(managed.key, dest, speed * 0.85)
         }
     }
 
@@ -483,130 +723,38 @@ object NpcLifeManager : Listener {
     }
 
     private fun spawnManagedNpc(profile: NpcProfile, state: NpcRuntimeState, loc: Location, currentDay: Long) {
-        val npc = loc.world.spawnEntity(loc, EntityType.VILLAGER) as Villager
-        npc.isPersistent = false // Managed dynamically by NpcLifeManager
-        npc.removeWhenFarAway = false
-        npc.persistentDataContainer.set(profileIdKey, PersistentDataType.STRING, profile.id)
-        npc.persistentDataContainer.set(jobIdKey, PersistentDataType.STRING, profile.jobId)
-        npc.persistentDataContainer.set(StealManager.stealableKey, PersistentDataType.BYTE, 1.toByte())
-
-        if (profile.role == NpcRole.COP) {
-            npc.profession = Villager.Profession.NITWIT
-            npc.customName(Component.text("★ ${profile.name}", TextColor.color(0x56B4FF), TextDecoration.BOLD))
-            npc.isCustomNameVisible = true
-            npc.persistentDataContainer.set(PoliceWantedManager.roleKey, PersistentDataType.STRING, "cop")
-            if (state.isDisarmed(currentDay)) {
-                npc.persistentDataContainer.set(disarmedUntilKey, PersistentDataType.LONG, state.disarmedUntilDay)
-            }
-            npc.equipment?.let { eq ->
-                eq.helmet = dyedArmor(Material.LEATHER_HELMET, Color.fromRGB(22, 36, 72))
-                eq.chestplate = dyedArmor(Material.LEATHER_CHESTPLATE, Color.fromRGB(24, 42, 86))
-                eq.leggings = dyedArmor(Material.LEATHER_LEGGINGS, Color.fromRGB(18, 24, 42))
-                eq.boots = dyedArmor(Material.LEATHER_BOOTS, Color.fromRGB(12, 14, 18))
-            }
-            updateCopHeldGear(npc, disarmed = state.isDisarmed(currentDay))
+        val fKey = "nc_life_${profile.id}"
+        val miniName = if (profile.role == NpcRole.COP) {
+            "<#56B4FF><bold>★ ${profile.name}"
+        } else if (profile.personality.nocturnal) {
+            "<#58B8C2>${profile.name}"
         } else {
-            npc.profession = Villager.Profession.NONE
-            val nameCol = if (profile.personality.nocturnal) TextColor.color(0x58B8C2) else TextColor.color(0xFCC860)
-            npc.customName(Component.text(profile.name, nameCol))
-            npc.isCustomNameVisible = true
+            "<#FCC860>${profile.name}"
         }
-
-        state.entityUuid = npc.uniqueId
+        val managed = FancyNpcsHook.spawnManagedNpc(
+            key = fKey,
+            role = ManagedNpcRole.LIFE_NPC,
+            refId = profile.id,
+            displayName = profile.name,
+            miniMessageName = miniName,
+            jobId = if (profile.role == NpcRole.COP) "cop" else profile.jobId,
+            location = loc,
+            skin = profile.skin,
+            stealable = true,
+            turnToPlayer = false
+        )
+        if (profile.role == NpcRole.COP && state.isDisarmed(currentDay)) {
+            managed.disarmedUntilDay = state.disarmedUntilDay
+        }
+        state.entityUuid = managed.entityUuid
+        state.fancyKey = managed.key
     }
 
     private fun ensureDespawned(state: NpcRuntimeState) {
-        val uid = state.entityUuid ?: return
-        Bukkit.getEntity(uid)?.remove()
+        val fKey = state.fancyKey ?: return
+        FancyNpcsHook.removeManagedNpc(fKey)
+        state.fancyKey = null
         state.entityUuid = null
-    }
-
-    private fun dyedArmor(mat: Material, color: Color): ItemStack = ItemStack(mat).apply {
-        val meta = itemMeta as? LeatherArmorMeta ?: return@apply
-        meta.setColor(color)
-        itemMeta = meta
-    }
-
-    // ==========================================================
-    // Events: 20m Death Respawn, 6-Day Cop Disarm, & Right-Click Dialogue
-    // ==========================================================
-    @EventHandler(priority = EventPriority.MONITOR)
-    fun onNpcDeath(event: EntityDeathEvent) {
-        val victim = event.entity
-        val pid = getProfileId(victim)
-        val isCop = PoliceWantedManager.isCop(victim)
-        val currentDay = currentInGameDay(victim.world)
-        val cfg = DialogConfig.npcLife
-
-        if (pid != null) {
-            val state = runtimeStates[pid]
-            val profile = profiles[pid]
-            if (state != null && profile != null) {
-                state.entityUuid = null
-                state.deadUntilEpochMs = System.currentTimeMillis() + (cfg.respawnDelayMinutes * 60_000L)
-
-                if (profile.role == NpcRole.COP) {
-                    state.disarmedUntilDay = currentDay + cfg.copDisarmedInGameDays
-                }
-                savePersistedState()
-
-                val killer = victim.killer
-                if (killer != null) {
-                    if (profile.role == NpcRole.COP) {
-                        killer.sendMessage(
-                            Component.text("[NorthCity] ", TextColor.color(0xFF5E5E), TextDecoration.BOLD)
-                                .append(Component.text("${profile.name} was killed. Respawn: ${cfg.respawnDelayMinutes}m (Unarmed for ${cfg.copDisarmedInGameDays} in-game days).", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
-                        )
-                    } else {
-                        killer.sendMessage(
-                            Component.text("[NorthCity] ", TextColor.color(0xFCC860), TextDecoration.BOLD)
-                                .append(Component.text("${profile.name} was killed and will return in ${cfg.respawnDelayMinutes} minutes.", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
-                        )
-                    }
-                }
-            }
-        } else if (isCop) {
-            // Even temporary patrol backup cops notify PoliceWantedManager cleanly on death
-            PoliceWantedManager.onCopKilled(victim.uniqueId)
-        }
-    }
-
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    fun onNpcRightClick(event: PlayerInteractEntityEvent) {
-        if (event.hand != EquipmentSlot.HAND) return
-        val player = event.player
-        if (player.isSneaking || StealManager.isStealing(player.uniqueId)) return
-        val living = event.rightClicked as? LivingEntity ?: return
-        val pid = getProfileId(living) ?: return
-        val profile = profiles[pid] ?: return
-
-        event.isCancelled = true
-        NpcVoiceManager.speakForJob(player, profile.jobId, profile.name, living.location)
-        if (!profile.shopId.isNullOrBlank() && com.northcity.dialog.shop.ShopManager.openShop(player, profile.shopId)) {
-            return
-        }
-        if (profile.jobId.equals("homeless", ignoreCase = true)) {
-            NpcAmbientAiManager.openHomelessBegDialog(player, living, profile.name)
-            return
-        }
-        if (!profile.dialogueId.isNullOrBlank() && DialogueRegistry.get(profile.dialogueId) != null) {
-            DialogueRegistry.start(plugin, player, profile.dialogueId)
-        } else {
-            val theme = DialogConfig.themeForSpeaker(profile.name)
-            val greeting = NpcAmbientAiManager.buildContextualDialogue(player, profile)
-            val session = DialogSession(
-                player = player,
-                theme = theme,
-                rawSpeakerName = profile.name,
-                rawText = greeting,
-                rawOptions = emptyList(),
-                origin = player.location.clone(),
-                onSelectOption = {},
-                onAdvance = {},
-                onCancel = {}
-            )
-            DialogManager.start(session)
-        }
     }
 
     // ==========================================================
@@ -646,7 +794,9 @@ object NpcLifeManager : Listener {
         val story = yaml.getString("story") ?: "North City resident."
         val dialogueId = yaml.getString("dialogue-id")?.takeIf { it.isNotBlank() }
         val shopId = yaml.getString("shop-id")?.takeIf { it.isNotBlank() }?.lowercase()
+        val skin = yaml.getString("skin") ?: ""
         val homeNode = (yaml.getString("home-node") ?: "${id}_home").lowercase()
+        val regionId = (yaml.getString("region-id") ?: "").trim().lowercase()
 
         val pSec = yaml.getConfigurationSection("personality")
         val traits = pSec?.getStringList("traits")?.takeIf { it.isNotEmpty() } ?: listOf("neutral")
@@ -680,7 +830,7 @@ object NpcLifeManager : Listener {
             schedule.add(ScheduleSlot(timeStr, parseClockToTick(timeStr), nodeStr, action, activity))
         }
 
-        return NpcProfile(id, name, role, jobId, story, dialogueId, shopId, homeNode, personality, schedule)
+        return NpcProfile(id, name, role, jobId, story, dialogueId, shopId, skin, homeNode, regionId, personality, schedule)
     }
 
     private fun loadPersistedState() {
@@ -737,6 +887,7 @@ object NpcLifeManager : Listener {
         story: "Lead physician at North City Medical. Overworked, cautious, and always needs coffee."
         dialogue-id: ""
         home-node: "apt_lena"
+        region-id: "hospital"
 
         personality:
           traits: [cautious, empathetic, overworked]
@@ -769,6 +920,7 @@ object NpcLifeManager : Listener {
         story: "Knows every spiderweb tunnel under North City. Only comes out after sunset."
         dialogue-id: "sewer_tech"
         home-node: "sewer_hideout"
+        region-id: "sewers"
 
         personality:
           traits: [paranoid, aggressive, night_owl]
@@ -801,6 +953,7 @@ object NpcLifeManager : Listener {
         story: "Veteran North City patrol officer watching the residential blocks and hospital road."
         dialogue-id: "marcus"
         home-node: "police_hq"
+        region-id: "westville"
 
         personality:
           traits: [strict, observant]

@@ -1,9 +1,9 @@
 name: NorthCityDialog
-version: 4.2.0
+version: 4.6.0
 main: com.northcity.dialog.NorthCityDialogPlugin
 api-version: '1.21'
 author: NorthCity
-description: North City Schedule 1 Suite — Smartphone & Apps, Map GPS, Products & Mix Recipes, Orders & 4 Day Periods, Stashes & Suppliers, Dealers, Shops, Farming, Properties, WorldGuard & PAPI
+description: North City Schedule 1 Suite — Walking Region Meetups, Guided Admin Setup Center, Smartphone & Apps, Map GPS, Products & Mix Recipes, Orders & 4 Day Periods, Stashes & Suppliers, Dealers, Shops, Farming, Properties, WorldGuard & PAPI
 libraries:
   - org.xerial:sqlite-jdbc:3.47.1.0
   - com.mysql:mysql-connector-j:9.1.0
@@ -13,14 +13,22 @@ softdepend:
   - WorldGuard
   - Typewriter
   - Citizens
+  - FancyNpcs
   - floodgate
 commands:
   ncdialog:
-    description: Manage North City systems, phone, map, stashes, meetups, suppliers, dealers, shops, quests, farming, NPCs, police, and HUD
-    usage: /ncdialog <test|start|say|rank|atm|bank|cinematic|reset|intro|db|customer|phone|map|stash|meetup|supplier|dealer|shop|eco|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>
+    description: Manage North City systems, setup wizard, phone, map, stashes, meetups, suppliers, dealers, shops, quests, farming, NPCs, police, and HUD
+    usage: /ncdialog <setup|test|start|say|sale|rank|atm|bank|cinematic|reset|intro|db|customer|phone|map|stash|meetup|supplier|dealer|shop|eco|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>
     aliases:
       - northcitydialog
       - ncd
+    permission: northcity.dialog.admin
+  ncadmin:
+    description: Open the integrated step-by-step North City Admin Setup Center GUI
+    usage: /ncadmin [diag]
+    aliases:
+      - ncsetup
+      - northcitysetup
     permission: northcity.dialog.admin
   phone:
     description: Open your North City Smartphone (Bind to P with a client keybind mod, or right-click Smartphone)

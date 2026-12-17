@@ -1,7 +1,10 @@
 package com.northcity.dialog
 
+import com.northcity.dialog.admin.AdminSetupCommand
+import com.northcity.dialog.admin.AdminSetupMenuManager
 import com.northcity.dialog.catalog.CatalogMenuManager
 import com.northcity.dialog.command.NorthCityCommand
+import com.northcity.dialog.compat.FancyNpcsHook
 import com.northcity.dialog.compat.MoneyHook
 import com.northcity.dialog.compat.NorthCityPapiExpansion
 import com.northcity.dialog.compat.WorldGuardHook
@@ -62,6 +65,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         MoneyHook.refreshHooks()
         WorldGuardHook.refresh()
 
+        FancyNpcsHook.register(this)
         DialogManager.register(this)
         DamageVignetteManager.register(this)
         StaminaManager.register(this)
@@ -89,6 +93,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         ConsumableEffectsManager.register(this)
         IntroManager.register(this)
         RankUnlockMenuManager.register(this)
+        AdminSetupMenuManager.register(this)
         WorldProtectionListener.register(this)
         ObjectiveManager.startRegionWatcher(this)
 
@@ -99,19 +104,22 @@ class NorthCityDialogPlugin : JavaPlugin() {
             pluginCmd.setExecutor(cmd)
             pluginCmd.tabCompleter = cmd
         }
+        getCommand("ncadmin")?.setExecutor(AdminSetupCommand())
         getCommand("phone")?.setExecutor(PhoneShortcutCommand())
         getCommand("map")?.setExecutor(MapShortcutCommand())
 
         logger.info(
-            "NorthCityDialog v4.2.0 enabled! Shops: ${ShopManager.shopCount()} | Dealers: ${DealerManager.dealerCount()} (5-slot) | " +
+            "NorthCityDialog v4.6.0 enabled! Shops: ${ShopManager.shopCount()} | Dealers: ${DealerManager.dealerCount()} (5-slot) | " +
                 "Stashes: ${SupplierManager.stashCount()} | Meetups: ${SupplierManager.meetupSpotCount()} | " +
-                "DB: ${DatabaseManager.engineLabel()} | Vault: ${MoneyHook.isVaultConnected()} | WorldGuard: ${WorldGuardHook.isAvailable()} | PAPI: $papiRegistered"
+                "DB: ${DatabaseManager.engineLabel()} | Vault: ${MoneyHook.isVaultConnected()} | FancyNpcs: ${FancyNpcsHook.isAvailable()} (hook=${FancyNpcsHook.isEventHooked()}) | WorldGuard: ${WorldGuardHook.isAvailable()} | PAPI: $papiRegistered"
         )
     }
 
     override fun onDisable() {
         SafeStorage.markShuttingDown()
+        FancyNpcsHook.shutdown()
         WorldProtectionListener.shutdown()
+        AdminSetupMenuManager.shutdown()
         RankUnlockMenuManager.shutdown()
         IntroManager.shutdown()
         ConsumableEffectsManager.shutdown()

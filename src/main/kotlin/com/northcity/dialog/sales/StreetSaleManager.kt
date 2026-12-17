@@ -7,14 +7,21 @@ import com.northcity.dialog.farming.CustomItemKind
 import com.northcity.dialog.farming.FarmingItems
 import com.northcity.dialog.farming.ProductRarity
 import com.northcity.dialog.farming.StrainType
+import com.northcity.dialog.gameplay.IntroManager
 import com.northcity.dialog.npc.NpcLifeManager
 import com.northcity.dialog.npc.NpcVoiceManager
 import com.northcity.dialog.npc.NpcVoiceType
+import com.northcity.dialog.phone.AerialMapManager
 import com.northcity.dialog.phone.CustomerOrderManager
+import com.northcity.dialog.phone.CustomerProfile
+import com.northcity.dialog.phone.LivingStatus
 import com.northcity.dialog.police.PoliceWantedManager
 import com.northcity.dialog.police.WantedPhase
+import com.northcity.dialog.progression.RankManager
 import com.northcity.dialog.session.DialogManager
+import com.northcity.dialog.session.DialogSession
 import com.northcity.dialog.session.MoneyEffectManager
+import com.northcity.dialog.session.MoneySlot
 import com.northcity.dialog.shop.ShopManager
 import com.northcity.dialog.steal.StealManager
 import net.kyori.adventure.key.Key
@@ -25,19 +32,18 @@ import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Bukkit
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Particle
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
-import org.bukkit.entity.Villager
+import com.northcity.dialog.compat.FancyNpcsHook
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryDragEvent
-import org.bukkit.event.player.PlayerInteractEntityEvent
-import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemFlag
@@ -50,17 +56,22 @@ import kotlin.math.roundToInt
 
 class StreetDealHolder(
     val playerUuid: UUID,
-    val npcUuid: UUID,
+    val npcUuid: UUID?,
+    val cooldownKeyId: String,
+    val dealLocation: Location,
     val npcProfileId: String?,
     val npcName: String,
-    val isJar: Boolean,
-    val strain: StrainType,
+    val productKind: CustomItemKind,
+    val strain: StrainType?,
     val rarity: ProductRarity,
     val mixed: Boolean,
+    val previewStack: ItemStack,
+    val productDisplayTitle: String,
     val suggestedUnitPrice: Double,
     var askingUnitPrice: Double,
     val nightBonusActive: Boolean,
     val npcTrust: Int,
+    val customerStatus: LivingStatus?,
     val dayKey: Long
 ) : InventoryHolder {
     lateinit var inv: Inventory
@@ -73,8 +84,8 @@ object StreetSaleManager : Listener {
     private val BLUE = TextColor.color(0x58C4F6)
     private val RED = TextColor.color(0xFF5E5E)
 
-    // Key: "day:playerUuid:npcUuid" -> already dealt today
     private val dailyDealCooldown = ConcurrentHashMap.newKeySet<String>()
+    private val interactDebounceMs = ConcurrentHashMap<UUID, Long>()
     private val rng = Random()
 
     private lateinit var plugin: Plugin
@@ -91,6 +102,7 @@ object StreetSaleManager : Listener {
 
     fun shutdown() {
         dailyDealCooldown.clear()
+        interactDebounceMs.clear()
         if (registered) {
             HandlerList.unregisterAll(this)
             registered = false
@@ -106,66 +118,136 @@ object StreetSaleManager : Listener {
         return t in 13_000L..23_000L
     }
 
-    private fun isEligibleCustomer(entity: LivingEntity): Boolean {
-        if (entity is Player || entity.isDead) return false
-        if (ShopManager.isShopNpc(entity)) return false
-        if (DealerManager.isDealerNpc(entity)) return false
-        if (StealManager.isNpcBusy(entity.uniqueId)) return false
-        if (NpcLifeManager.getProfileId(entity) != null) return true
-        if (entity.persistentDataContainer.has(StealManager.stealableKey, org.bukkit.persistence.PersistentDataType.BYTE)) return true
-        if (entity.hasMetadata("NPC")) return true
-        return entity is Villager
+
+
+    fun openStreetDealForCustomer(player: Player, customer: CustomerProfile, npcLocation: Location = player.location): Boolean {
+        return openStreetDealInternal(
+            player = player,
+            npcEntity = null,
+            cooldownKeyId = "cust:${customer.id}",
+            dealLocation = npcLocation,
+            npcProfileId = customer.id,
+            npcName = customer.name,
+            customerStatus = customer.status,
+            playVoice = false
+        )
     }
 
-    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
-    fun onRightClickCustomerWithProduct(event: PlayerInteractEntityEvent) {
-        if (event.hand != EquipmentSlot.HAND) return
-        if (!DialogConfig.sales.enabled) return
-        val player = event.player
-        // Shift+Right-Click is reserved for pickpocketing!
-        if (player.isSneaking || StealManager.isStealing(player.uniqueId) || DialogManager.get(player.uniqueId) != null) return
+    fun openStreetDealForExternalNpc(
+        player: Player,
+        npcKey: String,
+        npcDisplayName: String,
+        npcLocation: Location = player.location
+    ): Boolean {
+        return openStreetDealInternal(
+            player = player,
+            npcEntity = null,
+            cooldownKeyId = npcKey.trim().lowercase(),
+            dealLocation = npcLocation,
+            npcProfileId = null,
+            npcName = npcDisplayName,
+            customerStatus = null,
+            playVoice = true
+        )
+    }
+
+
+
+    fun openCitizenDealDialog(
+        player: Player,
+        npcEntity: LivingEntity?,
+        cooldownKeyId: String,
+        dealLocation: Location,
+        npcProfileId: String?,
+        npcName: String,
+        customerStatus: LivingStatus? = null
+    ) {
+        if (DialogManager.get(player.uniqueId) != null) return
+        val voiceType = if (customerStatus == LivingStatus.LUXURY) {
+            NpcVoiceType.VIP
+        } else {
+            val job = npcEntity?.let { NpcLifeManager.getJobId(it) } ?: "citizen"
+            NpcVoiceManager.voiceForJob(job, npcName)
+        }
+        NpcVoiceManager.speak(player, voiceType, npcName, dealLocation)
+        val hasPackaged = FarmingItems.isPackagedProduct(player.inventory.itemInMainHand)
+        val theme = DialogConfig.themeForSpeaker(npcName)
+        val opts = if (hasPackaged) {
+            listOf("Offer a Deal (Sell Product)", "Leave (Nevermind)")
+        } else {
+            listOf("Leave (Nevermind)")
+        }
+        val text = if (hasPackaged) {
+            "Hey... keep it quiet. You trying to sell me what's in your hand?"
+        } else {
+            "Just walking around North City. Got something to show me, or just saying hello?"
+        }
+        val session = DialogSession(
+            player = player,
+            theme = theme,
+            rawSpeakerName = npcName,
+            rawText = text,
+            rawOptions = opts,
+            origin = player.location.clone(),
+            onSelectOption = { idx ->
+                if (hasPackaged && idx == 0) {
+                    openStreetDealInternal(
+                        player = player,
+                        npcEntity = npcEntity,
+                        cooldownKeyId = cooldownKeyId,
+                        dealLocation = dealLocation,
+                        npcProfileId = npcProfileId,
+                        npcName = npcName,
+                        customerStatus = customerStatus,
+                        playVoice = false
+                    )
+                }
+            },
+            onAdvance = {},
+            onCancel = {}
+        )
+        DialogManager.start(session)
+    }
+
+    private fun openStreetDealInternal(
+        player: Player,
+        npcEntity: LivingEntity?,
+        cooldownKeyId: String,
+        dealLocation: Location,
+        npcProfileId: String?,
+        npcName: String,
+        customerStatus: LivingStatus?,
+        playVoice: Boolean
+    ): Boolean {
+        if (!DialogConfig.sales.enabled) return false
+        val uuid = player.uniqueId
+        val now = System.currentTimeMillis()
+        val last = interactDebounceMs[uuid] ?: 0L
+        if (now - last < 240L) return false
+        interactDebounceMs[uuid] = now
 
         val mainHand = player.inventory.itemInMainHand
-        val holdingPackaged = FarmingItems.isPackagedProduct(mainHand)
-        val holdingSample = CustomerOrderManager.isSampleItem(mainHand)
-        if (!holdingPackaged && !holdingSample) return
-
-        val npc = event.rightClicked as? LivingEntity ?: return
-        if (ShopManager.isShopNpc(npc) || DealerManager.isDealerNpc(npc)) return
-
-        // Schedule 1 Realism: Trying to sell packaged contraband directly to a Police Officer triggers UNDER ARREST!
-        if (PoliceWantedManager.isCop(npc)) {
-            event.isCancelled = true
-            val copName = npc.customName()?.let { PlainTextComponentSerializer.plainText().serialize(it) } ?: "Officer"
-            NpcVoiceManager.speak(player, NpcVoiceType.COP, copName, npc.location)
+        if (!FarmingItems.isPackagedProduct(mainHand)) {
             player.sendMessage(
-                Component.text("[$copName] ", BLUE, TextDecoration.BOLD)
-                    .append(Component.text("Did you just try to sell contraband to a police officer?! You're under arrest!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+                Component.text("[$npcName] ", ACCENT, TextDecoration.BOLD)
+                    .append(Component.text("Hold a packaged Baggie, 5x Jar, or 20x Brick in your hand to make an offer.", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
             )
-            playSound(player, "minecraft:entity.villager.no", 0.8f)
-            PoliceWantedManager.setPhase(player, WantedPhase.UNDER_ARREST, announce = true)
-            return
+            return false
         }
 
-        if (!isEligibleCustomer(npc)) return
-        val linkedCustId = CustomerOrderManager.getCustomerIdOf(npc)
-        if (linkedCustId != null && !CustomerOrderManager.isCustomerUnlocked(player.uniqueId, linkedCustId)) {
-            val custProf = CustomerOrderManager.getCustomer(linkedCustId)
-            if (custProf != null) {
-                event.isCancelled = true
-                CustomerOrderManager.openFreeSampleGui(player, custProf, npc, mainHand)
-                return
+        if (playVoice) {
+            val voiceType = if (customerStatus == LivingStatus.LUXURY) {
+                NpcVoiceType.VIP
+            } else {
+                val voiceJob = npcEntity?.let { NpcLifeManager.getJobId(it) } ?: "citizen"
+                NpcVoiceManager.voiceForJob(voiceJob, npcName)
             }
+            NpcVoiceManager.speak(player, voiceType, npcName, dealLocation)
         }
-        if (!holdingPackaged) return
-        event.isCancelled = true
-        val voiceJob = NpcLifeManager.getJobId(npc)
-        NpcVoiceManager.speakForJob(player, voiceJob, npc.customName()?.let { PlainTextComponentSerializer.plainText().serialize(it) } ?: npc.uniqueId.toString(), npc.location)
 
         val day = player.world.fullTime / 24_000L
         if (dailyDealCooldown.size > 3000) clearStaleDays(day)
-        val cdKey = "$day:${player.uniqueId}:${npc.uniqueId}"
-        val npcName = npc.customName()?.let { PlainTextComponentSerializer.plainText().serialize(it) } ?: "Citizen"
+        val cdKey = "$day:$uuid:$cooldownKeyId"
 
         if (cdKey in dailyDealCooldown) {
             player.sendMessage(
@@ -173,45 +255,53 @@ object StreetSaleManager : Listener {
                     .append(Component.text("I'm good for today, catch me tomorrow.", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
             )
             playSound(player, "minecraft:entity.villager.no", 1.05f)
-            return
+            return false
         }
 
-        val kind = FarmingItems.getKind(mainHand) ?: return
-        val strain = FarmingItems.getStrain(mainHand) ?: return
+        val kind = FarmingItems.getKind(mainHand) ?: return false
+        val strain = FarmingItems.getStrain(mainHand)
+        if (kind != CustomItemKind.BRICK && strain == null) return false
         val rarity = FarmingItems.getRarity(mainHand)
         val mixed = FarmingItems.isMixed(mainHand)
-        val isJar = (kind == CustomItemKind.JAR)
 
-        val profileId = NpcLifeManager.getProfileId(npc)
-        val trust = if (profileId != null) NpcLifeManager.getTrust(player.uniqueId, profileId) else 0
+        val trust = if (npcProfileId != null) NpcLifeManager.getTrust(uuid, npcProfileId) else 0
         val nightActive = isNightTime(player.world.time)
         val nightMult = if (nightActive) DialogConfig.sales.nightBonusMultiplier else 1.0
         val trustMult = 1.0 + (trust.coerceIn(-20, 100) * 0.002)
+        val statusMult = 1.0 + ((customerStatus?.ordinal ?: 1) * 0.05)
 
-        val baseVal = FarmingItems.calculatePackagedUnitValue(isJar, strain, rarity, mixed)
-        val suggested = kotlin.math.round(baseVal * nightMult * trustMult).coerceAtLeast(10.0)
+        val baseVal = FarmingItems.calculatePackagedUnitValue(mainHand)
+        val suggested = kotlin.math.round(baseVal * nightMult * trustMult * statusMult).coerceAtLeast(10.0)
+        val displayTitle = mainHand.itemMeta?.displayName()
+            ?.let { PlainTextComponentSerializer.plainText().serialize(it) }
+            ?: (strain?.displayName ?: "Product")
 
         val holder = StreetDealHolder(
-            playerUuid = player.uniqueId,
-            npcUuid = npc.uniqueId,
-            npcProfileId = profileId,
+            playerUuid = uuid,
+            npcUuid = npcEntity?.uniqueId,
+            cooldownKeyId = cooldownKeyId,
+            dealLocation = dealLocation.clone(),
+            npcProfileId = npcProfileId,
             npcName = npcName,
-            isJar = isJar,
+            productKind = kind,
             strain = strain,
             rarity = rarity,
             mixed = mixed,
+            previewStack = mainHand.clone().apply { amount = 1 },
+            productDisplayTitle = displayTitle,
             suggestedUnitPrice = suggested,
             askingUnitPrice = suggested,
             nightBonusActive = nightActive,
             npcTrust = trust,
+            customerStatus = customerStatus,
             dayKey = day
         )
         openDealMenu(player, holder)
+        return true
     }
 
     private fun computeAcceptanceChance(holder: StreetDealHolder): Int {
         val ratio = holder.askingUnitPrice / holder.suggestedUnitPrice.coerceAtLeast(1.0)
-        // Base 85% at suggested price; smoothly scales up to 99% when discounted, drops steeply above 1.25x
         var chance = when {
             ratio <= 0.85 -> 99.0
             ratio <= 1.0 -> 86.0 + (1.0 - ratio) * 85.0
@@ -219,37 +309,36 @@ object StreetSaleManager : Listener {
             ratio <= 1.50 -> 51.0 - (ratio - 1.25) * 160.0
             else -> 11.0 - (ratio - 1.50) * 35.0
         }
-        // Addictiveness & Trust bonuses
-        chance += (holder.strain.addictivenessPct * 0.25)
+        chance += ((holder.strain?.addictivenessPct ?: 25) * 0.25)
         chance += (holder.npcTrust.coerceIn(-40, 100) * 0.12)
+        chance += ((holder.customerStatus?.ordinal ?: 0) * 2.5)
         return chance.roundToInt().coerceIn(5, 99)
     }
 
+    private fun matchesHolderItem(item: ItemStack?, holder: StreetDealHolder): Boolean {
+        if (item == null || item.type == Material.AIR) return false
+        if (FarmingItems.getKind(item) != holder.productKind) return false
+        if (FarmingItems.getStrain(item) != holder.strain) return false
+        if (FarmingItems.getRarity(item) != holder.rarity) return false
+        if (FarmingItems.isMixed(item) != holder.mixed) return false
+        return true
+    }
+
     private fun countMatchingInInventory(player: Player, holder: StreetDealHolder): Int {
-        val reqKind = if (holder.isJar) CustomItemKind.JAR else CustomItemKind.BAGGIE
         var total = 0
         for (item in player.inventory.contents) {
-            if (item == null || item.type == Material.AIR) continue
-            if (FarmingItems.getKind(item) != reqKind) continue
-            if (FarmingItems.getStrain(item) != holder.strain) continue
-            if (FarmingItems.getRarity(item) != holder.rarity) continue
-            if (FarmingItems.isMixed(item) != holder.mixed) continue
-            total += item.amount
+            if (matchesHolderItem(item, holder)) total += item!!.amount
         }
         return total
     }
 
     private fun consumeMatchingFromInventory(player: Player, holder: StreetDealHolder, needed: Int): Boolean {
         if (countMatchingInInventory(player, holder) < needed) return false
-        val reqKind = if (holder.isJar) CustomItemKind.JAR else CustomItemKind.BAGGIE
         var rem = needed
         val contents = player.inventory.contents
         for (slot in contents.indices) {
             val item = contents[slot] ?: continue
-            if (FarmingItems.getKind(item) != reqKind) continue
-            if (FarmingItems.getStrain(item) != holder.strain) continue
-            if (FarmingItems.getRarity(item) != holder.rarity) continue
-            if (FarmingItems.isMixed(item) != holder.mixed) continue
+            if (!matchesHolderItem(item, holder)) continue
             if (item.amount <= rem) {
                 rem -= item.amount
                 player.inventory.setItem(slot, null)
@@ -260,6 +349,12 @@ object StreetSaleManager : Listener {
             if (rem <= 0) break
         }
         return true
+    }
+
+    private fun priceStepsFor(kind: CustomItemKind): Pair<Double, Double> = when (kind) {
+        CustomItemKind.BRICK -> 50.0 to 150.0
+        CustomItemKind.JAR -> 15.0 to 40.0
+        else -> 5.0 to 15.0
     }
 
     private fun openDealMenu(player: Player, holder: StreetDealHolder) {
@@ -278,16 +373,15 @@ object StreetSaleManager : Listener {
             else -> RED
         }
         val available = countMatchingInInventory(player, holder)
-        val bulkQty = available.coerceIn(1, if (holder.isJar) 2 else 5)
-        val stepSmall = if (holder.isJar) 15.0 else 5.0
-        val stepLarge = if (holder.isJar) 40.0 else 15.0
-
-        // Center Slot 4: Product Preview & Live Deal Odds
-        val prodPreview = if (holder.isJar) {
-            FarmingItems.createJar(holder.strain, holder.rarity, 1, holder.mixed)
-        } else {
-            FarmingItems.createBaggie(holder.strain, holder.rarity, 1, holder.mixed)
+        val maxBulk = when (holder.productKind) {
+            CustomItemKind.BRICK -> 1
+            CustomItemKind.JAR -> 2
+            else -> 5
         }
+        val bulkQty = available.coerceIn(1, maxBulk)
+        val (stepSmall, stepLarge) = priceStepsFor(holder.productKind)
+
+        val prodPreview = holder.previewStack.clone()
         val nightLine = if (holder.nightBonusActive) "Night Curfew Bonus: +${((DialogConfig.sales.nightBonusMultiplier - 1.0) * 100).roundToInt()}% active!" else "Daytime Deal (Sell at night for bonus!)"
         val askStr = MoneyHook.formatCurrency(holder.askingUnitPrice, sym, false)
         val sugStr = MoneyHook.formatCurrency(holder.suggestedUnitPrice, sym, false)
@@ -302,11 +396,9 @@ object StreetSaleManager : Listener {
         }
         inv.setItem(4, prodPreview)
 
-        // Price Haggling Buttons (Row 2)
         inv.setItem(10, priceButton("- ${sym}${stepLarge.toInt()}", RED, "Lower asking price to boost acceptance odds."))
         inv.setItem(11, priceButton("- ${sym}${stepSmall.toInt()}", TextColor.color(0xF87171), "Slightly lower asking price."))
 
-        // Slot 13: Cash Preview
         val cashCenter = Schedule1Catalog.createItem("cash_bundle", 1) ?: ItemStack(Material.EMERALD, 1)
         cashCenter.editMeta { m ->
             FarmingItems.applySchedule1Tooltip(
@@ -323,7 +415,6 @@ object StreetSaleManager : Listener {
         inv.setItem(15, priceButton("+ ${sym}${stepSmall.toInt()}", ACCENT, "Push for a slightly higher profit."))
         inv.setItem(16, priceButton("+ ${sym}${stepLarge.toInt()}", GREEN, "Push for a bigger profit (riskier!)."))
 
-        // Action Buttons (Row 3)
         val offer1 = ItemStack(Material.LIME_CONCRETE, 1).apply {
             editMeta { m ->
                 FarmingItems.applySchedule1Tooltip(
@@ -331,7 +422,7 @@ object StreetSaleManager : Listener {
                     title = "Offer 1x ($askStr)",
                     subtitleText = "Chance: $chance%",
                     subtitleColor = chanceCol,
-                    description = "Pitch 1 packaged unit to ${holder.npcName} right now."
+                    description = "Pitch 1x ${holder.productDisplayTitle} to ${holder.npcName} right now."
                 )
             }
         }
@@ -380,8 +471,7 @@ object StreetSaleManager : Listener {
         event.isCancelled = true
         if (event.clickedInventory != event.view.topInventory) return
 
-        val stepSmall = if (holder.isJar) 15.0 else 5.0
-        val stepLarge = if (holder.isJar) 40.0 else 15.0
+        val (stepSmall, stepLarge) = priceStepsFor(holder.productKind)
         val minPrice = (holder.suggestedUnitPrice * 0.5).coerceAtLeast(5.0)
         val maxPrice = (holder.suggestedUnitPrice * 2.2).coerceAtLeast(minPrice + 20.0)
 
@@ -411,8 +501,13 @@ object StreetSaleManager : Listener {
                 executeOffer(player, holder, 1)
             }
             22 -> {
+                val maxBulk = when (holder.productKind) {
+                    CustomItemKind.BRICK -> 1
+                    CustomItemKind.JAR -> 2
+                    else -> 5
+                }
                 val available = countMatchingInInventory(player, holder)
-                val bulkQty = available.coerceIn(1, if (holder.isJar) 2 else 5)
+                val bulkQty = available.coerceIn(1, maxBulk)
                 if (bulkQty > 1) {
                     player.closeInventory()
                     executeOffer(player, holder, bulkQty)
@@ -430,13 +525,22 @@ object StreetSaleManager : Listener {
     }
 
     private fun executeOffer(player: Player, holder: StreetDealHolder, qty: Int) {
-        val npc = Bukkit.getEntity(holder.npcUuid) as? LivingEntity
-        if (npc == null || npc.isDead || npc.world != player.world || npc.location.distanceSquared(player.location) > 10.0 * 10.0) {
-            player.sendMessage(Component.text("[Deal] Customer walked away before you finished the offer.", RED))
-            return
+        val npc: LivingEntity? = holder.npcUuid?.let { Bukkit.getEntity(it) as? LivingEntity }
+        val anchorLoc: Location = if (holder.npcUuid != null) {
+            if (npc == null || npc.isDead || npc.world != player.world || npc.location.distanceSquared(player.location) > 10.0 * 10.0) {
+                player.sendMessage(Component.text("[Deal] Customer walked away before you finished the offer.", RED))
+                return
+            }
+            npc.eyeLocation.add(0.0, 0.25, 0.0)
+        } else {
+            if (holder.dealLocation.world != player.world || holder.dealLocation.distanceSquared(player.location) > 10.0 * 10.0) {
+                player.sendMessage(Component.text("[Deal] You walked too far away from ${holder.npcName}!", RED))
+                return
+            }
+            holder.dealLocation.clone().add(0.0, 1.85, 0.0)
         }
 
-        val cdKey = "${holder.dayKey}:${player.uniqueId}:${holder.npcUuid}"
+        val cdKey = "${holder.dayKey}:${player.uniqueId}:${holder.cooldownKeyId}"
         if (cdKey in dailyDealCooldown) {
             player.sendMessage(Component.text("[Deal] You already offered to ${holder.npcName} today.", NamedTextColor.GRAY))
             return
@@ -461,7 +565,7 @@ object StreetSaleManager : Listener {
                 MoneyEffectManager.depositCashWithEffect(player, totalPayout)
                 DialogManager.refreshPlayerNow(player)
             } else {
-                MoneyEffectManager.triggerEffect(player, com.northcity.dialog.session.MoneySlot.CASH, totalPayout)
+                MoneyEffectManager.triggerEffect(player, MoneySlot.CASH, totalPayout)
                 DialogManager.refreshPlayerNow(player)
             }
 
@@ -470,18 +574,21 @@ object StreetSaleManager : Listener {
             }
 
             playSound(player, "minecraft:entity.experience_orb.pickup", 1.4f)
-            npc.world.spawnParticle(Particle.HAPPY_VILLAGER, npc.eyeLocation.add(0.0, 0.25, 0.0), 10, 0.25, 0.2, 0.25)
+            anchorLoc.world?.spawnParticle(Particle.HAPPY_VILLAGER, anchorLoc, 10, 0.25, 0.2, 0.25)
 
             val nightNote = if (holder.nightBonusActive) " (Night Bonus!)" else ""
-            val unitLabel = if (holder.isJar) "Jar" else "Baggie"
             player.sendMessage(
                 Component.text("[${holder.npcName}] ", GREEN, TextDecoration.BOLD)
-                    .append(Component.text("Pleasure doing business! Sold ${qty}x ${holder.strain.displayName} $unitLabel for ", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+                    .append(Component.text("Pleasure doing business! Sold ${qty}x ${holder.productDisplayTitle} for ", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
                     .append(Component.text("$payStr$nightNote", GREEN, TextDecoration.BOLD))
             )
 
-            // Check if any Police Officer witnessed the street deal in line of sight!
-            com.northcity.dialog.progression.RankManager.addXp(player, 25 * qty, "Street Deal")
+            val xpPerUnit = when (holder.productKind) {
+                CustomItemKind.BRICK -> 65
+                CustomItemKind.JAR -> 40
+                else -> 25
+            }
+            RankManager.addXp(player, xpPerUnit * qty, "Street Deal")
             checkPoliceWitness(player)
         } else {
             holder.npcProfileId?.let { pid ->
@@ -493,7 +600,6 @@ object StreetSaleManager : Listener {
                     .append(Component.text("Way too expensive! Forget it, get lost!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
             )
 
-            // Greedy rejection risk: if player pushed odds below 45%, citizen may tip off police!
             if (chance < 45 && rng.nextDouble() < DialogConfig.sales.greedyRejectPoliceChance) {
                 player.sendMessage(
                     Component.text("[Police Alert] ", ACCENT, TextDecoration.BOLD)
@@ -509,13 +615,12 @@ object StreetSaleManager : Listener {
         if (range <= 0.0 || !DialogConfig.police.enabled) return
         val rangeSq = range * range
 
-        for (ent in player.getNearbyEntities(range, 8.0, range)) {
-            val cop = ent as? LivingEntity ?: continue
-            if (cop.isDead || !PoliceWantedManager.isCop(cop)) continue
-            if (cop.location.distanceSquared(player.location) <= rangeSq && cop.hasLineOfSight(player)) {
-                val copName = cop.customName()?.let { PlainTextComponentSerializer.plainText().serialize(it) } ?: "Officer"
+        for (cop in FancyNpcsHook.allManagedNpcs()) {
+            if (!cop.isCopRole() || cop.location.world != player.world) continue
+            if (cop.location.distanceSquared(player.location) <= rangeSq && FancyNpcsHook.hasLineOfSight(cop.location, player)) {
+                NpcVoiceManager.speak(player, NpcVoiceType.COP, cop.displayName, cop.location)
                 player.sendMessage(
-                    Component.text("[$copName] ", BLUE, TextDecoration.BOLD)
+                    Component.text("[${cop.displayName}] ", BLUE, TextDecoration.BOLD)
                         .append(Component.text("Freeze! I just watched you make a street deal — you're under arrest!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
                 )
                 PoliceWantedManager.setPhase(player, WantedPhase.UNDER_ARREST, announce = true)

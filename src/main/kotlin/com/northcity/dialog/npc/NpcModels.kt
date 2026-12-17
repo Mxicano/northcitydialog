@@ -30,7 +30,7 @@ enum class ScheduleAction {
 
 data class ScheduleSlot(
     val timeLabel: String,
-    val startTick: Long, // 0..23999 (0 = 06:00 AM, 6000 = 12:00 PM, 12000 = 06:00 PM, 18000 = 12:00 AM)
+    val startTick: Long,
     val targetNodeId: String,
     val action: ScheduleAction,
     val activity: String
@@ -53,7 +53,9 @@ data class NpcProfile(
     val story: String,
     val dialogueId: String?,
     val shopId: String?,
+    val skin: String = "",
     val homeNodeId: String,
+    val regionId: String = "",
     val personality: NpcPersonality,
     val schedule: List<ScheduleSlot>
 )
@@ -76,6 +78,7 @@ data class WaypointNode(
 data class NpcRuntimeState(
     val profileId: String,
     var entityUuid: UUID? = null,
+    var fancyKey: String? = null,
     var currentNodeId: String = "",
     var targetNodeId: String = "",
     var currentActivity: String = "idle",
@@ -87,7 +90,19 @@ data class NpcRuntimeState(
     var worldName: String = "",
     var virtualX: Double = 0.0,
     var virtualY: Double = 64.0,
-    var virtualZ: Double = 0.0
+    var virtualZ: Double = 0.0,
+    // Temporary Meetup Override (e.g., Dr. Lena walks out of Hospital to a scheduled deal, then walks back!)
+    var meetupOverrideOrderId: String? = null,
+    var meetupOverrideDest: Location? = null,
+    var meetupOverrideLabel: String = "",
+    var meetupOverrideArrived: Boolean = false,
+    var meetupOverrideWaypoints: MutableList<Location> = mutableListOf(),
+    var meetupOverrideIndex: Int = 0,
+    var meetupOverrideStartedMs: Long = 0L,
+    var meetupOverrideTotalDist: Double = 0.0,
+    var meetupLastX: Double = 0.0,
+    var meetupLastZ: Double = 0.0,
+    var meetupStuckTicks: Int = 0
 ) {
     fun isDead(nowMs: Long = System.currentTimeMillis()): Boolean = deadUntilEpochMs > nowMs
 
@@ -103,4 +118,6 @@ data class NpcRuntimeState(
         val w = Bukkit.getWorld(worldName) ?: return null
         return Location(w, virtualX, virtualY, virtualZ)
     }
+
+    fun hasMeetupOverride(): Boolean = meetupOverrideOrderId != null && meetupOverrideDest != null
 }

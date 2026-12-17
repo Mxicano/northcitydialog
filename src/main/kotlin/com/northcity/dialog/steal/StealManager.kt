@@ -1,14 +1,21 @@
 package com.northcity.dialog.steal
 
 import com.destroystokyo.paper.event.player.PlayerJumpEvent
+import com.northcity.dialog.compat.FancyNpcsHook
+import com.northcity.dialog.compat.ManagedFancyNpc
+import com.northcity.dialog.compat.ManagedNpcRole
 import com.northcity.dialog.compat.PlatformHooks
+import com.northcity.dialog.compat.StealableFancyTarget
 import com.northcity.dialog.config.DialogConfig
+import com.northcity.dialog.jobs.JobRegistry
 import com.northcity.dialog.npc.NpcLifeManager
+import com.northcity.dialog.npc.NpcVoiceManager
 import com.northcity.dialog.police.PoliceWantedManager
 import com.northcity.dialog.police.WantedPhase
 import com.northcity.dialog.render.StealHudRenderer
 import com.northcity.dialog.session.DialogManager
 import com.northcity.dialog.session.MoneyEffectManager
+import com.northcity.dialog.util.SafeStorage
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.sound.Sound
 import net.kyori.adventure.text.Component
@@ -21,11 +28,9 @@ import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.entity.Display
-import org.bukkit.entity.EntityType
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
 import org.bukkit.entity.TextDisplay
-import org.bukkit.entity.Villager
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.HandlerList
@@ -33,15 +38,12 @@ import org.bukkit.event.Listener
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.event.inventory.InventoryType
-import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.event.player.PlayerMoveEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerSwapHandItemsEvent
-import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
-import org.bukkit.persistence.PersistentDataType
 import org.bukkit.plugin.Plugin
 import org.bukkit.scheduler.BukkitTask
 import java.util.Random
@@ -56,10 +58,10 @@ enum class StealDifficulty(
     val greenWidthPx: Int,
     val speedPxPerTick: Double
 ) {
-    COMMON("Common", TextColor.color(0xA8B5C8), '\uE071', 28, 3.8),
-    UNCOMMON("Uncommon", TextColor.color(0x5BFF82), '\uE072', 20, 4.9),
-    RARE("Rare", TextColor.color(0x56B4FF), '\uE073', 13, 6.1),
-    EPIC("High Value", TextColor.color(0xFCC860), '\uE074', 8, 7.4)
+    COMMON("Common", TextColor.color(0xA8B5C8), '', 28, 3.8),
+    UNCOMMON("Uncommon", TextColor.color(0x5BFF82), '', 20, 4.9),
+    RARE("Rare", TextColor.color(0x56B4FF), '', 13, 6.1),
+    EPIC("High Value", TextColor.color(0xFCC860), '', 8, 7.4)
 }
 
 data class PocketLootItem(
@@ -91,9 +93,9 @@ data class PocketLootItem(
                 lore.add(Component.text("Cash Value: $${cashValue.toInt()}", TextColor.color(0x5BFF82)).decoration(TextDecoration.ITALIC, false))
             }
             if (isPolicePistol) {
-                lore.add(Component.text("Police Sidearm (Weapon Plugin Slot)", TextColor.color(0x56B4FF)).decoration(TextDecoration.ITALIC, false))
+                lore.add(Component.text("Police Sidearm (Disarms Officer Today!)", TextColor.color(0x56B4FF)).decoration(TextDecoration.ITALIC, false))
             } else if (isPoliceAmmo) {
-                lore.add(Component.text("Police Ammo Mag (Weapon Plugin Slot)", TextColor.color(0x56B4FF)).decoration(TextDecoration.ITALIC, false))
+                lore.add(Component.text("Police Ammo Mag", TextColor.color(0x56B4FF)).decoration(TextDecoration.ITALIC, false))
             }
             lore.add(Component.empty())
             lore.add(Component.text("Click to attempt pickpocket!", TextColor.color(0xFCC860)).decoration(TextDecoration.ITALIC, false))
@@ -112,13 +114,6 @@ data class PocketLootItem(
             }
             if (customLore.isNotEmpty()) {
                 meta.lore(customLore.map { Component.text(it, NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false) })
-            } else if (isPolicePistol || isPoliceAmmo) {
-                meta.lore(
-                    listOf(
-                        Component.text("Ready for Weapons Plugin hook in config.yml", NamedTextColor.GRAY)
-                            .decoration(TextDecoration.ITALIC, false)
-                    )
-                )
             }
         }
         return stack
@@ -127,8 +122,7 @@ data class PocketLootItem(
 
 class NpcPocketHolder(
     val playerUuid: UUID,
-    val npcUuid: UUID,
-    val npcName: String,
+    val target: StealableFancyTarget,
     val dayKey: Long
 ) : InventoryHolder {
     lateinit var inv: Inventory
@@ -137,13 +131,12 @@ class NpcPocketHolder(
 
 private data class StealAttempt(
     val player: Player,
-    val npcUuid: UUID,
-    val npcName: String,
+    val target: StealableFancyTarget,
     val dayKey: Long,
     val slotIndex: Int,
     val loot: PocketLootItem,
     val greenStartPx: Int,
-    var cursorPos: Double = 2.0,
+    var cursorPos: Double = 0.0,
     var direction: Double = 1.0,
     var ticksElapsed: Int = 0
 )
@@ -153,27 +146,31 @@ private data class ActivePrompt(
     val display: TextDisplay
 )
 
-private data class PoliceCallEventState(
+private data class PoliceCallState(
+    val npcKey: String,
     val npcUuid: UUID,
+    val npcName: String,
+    val npcLocation: Location,
     val targetPlayerUuid: UUID,
     val display: TextDisplay,
-    val totalTicks: Int,
     var remainingTicks: Int
 )
 
 private data class KnifeAssaultState(
+    val npcKey: String,
     val npcUuid: UUID,
+    val npcName: String,
     val targetPlayerUuid: UUID,
     var remainingTicks: Int,
-    var attackCooldown: Int = 0
+    var attackCooldownTicks: Int = 0
 )
 
 object StealManager : Listener {
-    private val dailyPockets = ConcurrentHashMap<String, Array<PocketLootItem?>>()
     private val activePrompts = ConcurrentHashMap<UUID, ActivePrompt>()
     private val activeAttempts = ConcurrentHashMap<UUID, StealAttempt>()
-    private val activePoliceCalls = ConcurrentHashMap<UUID, PoliceCallEventState>()
+    private val activePoliceCalls = ConcurrentHashMap<UUID, PoliceCallState>()
     private val activeKnifeAssaults = ConcurrentHashMap<UUID, KnifeAssaultState>()
+    private val dailyPockets = ConcurrentHashMap<String, Array<PocketLootItem?>>()
 
     private lateinit var plugin: Plugin
     lateinit var stealableKey: NamespacedKey
@@ -181,38 +178,16 @@ object StealManager : Listener {
 
     private var tickTask: BukkitTask? = null
     private var promptTickCounter: Int = 0
+    private var spawnedCitizenCounter: Int = 0
 
     @Volatile
     private var registered = false
-
-    private val CITIZEN_LOOT_POOL = listOf(
-        PocketLootItem("Loose Change ($20)", Material.PAPER, StealDifficulty.COMMON, cashValue = 20.0),
-        PocketLootItem("Crumpled Bills ($45)", Material.PAPER, StealDifficulty.COMMON, cashValue = 45.0),
-        PocketLootItem("Energy Drink", Material.POTION, StealDifficulty.COMMON),
-        PocketLootItem("Bandage Roll", Material.WHITE_WOOL, StealDifficulty.COMMON),
-        PocketLootItem("Pocket Lighter", Material.FLINT_AND_STEEL, StealDifficulty.COMMON),
-        PocketLootItem("Cash Stack ($90)", Material.EMERALD, StealDifficulty.UNCOMMON, cashValue = 90.0),
-        PocketLootItem("Clinic Medkit", Material.GOLDEN_APPLE, StealDifficulty.UNCOMMON),
-        PocketLootItem("Burner Phone", Material.IRON_INGOT, StealDifficulty.UNCOMMON),
-        PocketLootItem("Cash Bundle ($160)", Material.EMERALD, StealDifficulty.RARE, cashValue = 160.0),
-        PocketLootItem("Sewer Service Key", Material.TRIPWIRE_HOOK, StealDifficulty.RARE),
-        PocketLootItem("Gold Watch", Material.CLOCK, StealDifficulty.RARE),
-        PocketLootItem("Thick Cash Wad ($280)", Material.GOLD_INGOT, StealDifficulty.EPIC, cashValue = 280.0),
-        PocketLootItem("Master Access Card", Material.AMETHYST_SHARD, StealDifficulty.EPIC)
-    )
-
-    private val COP_EXTRA_POOL = listOf(
-        PocketLootItem("Police Radio", Material.COMPASS, StealDifficulty.UNCOMMON),
-        PocketLootItem("Handcuff Key", Material.TRIPWIRE_HOOK, StealDifficulty.RARE),
-        PocketLootItem("Officer Cash ($65)", Material.PAPER, StealDifficulty.COMMON, cashValue = 65.0),
-        PocketLootItem("Tactical Flashlight", Material.SPYGLASS, StealDifficulty.COMMON)
-    )
 
     fun register(plugin: Plugin) {
         if (registered) return
         registered = true
         this.plugin = plugin
-        this.stealableKey = NamespacedKey(plugin, "npc_stealable")
+        this.stealableKey = NamespacedKey(plugin, "nc_stealable_npc")
         Bukkit.getPluginManager().registerEvents(this, plugin)
 
         tickTask = Bukkit.getScheduler().runTaskTimer(plugin, Runnable {
@@ -253,63 +228,58 @@ object StealManager : Listener {
     fun isNpcBusy(npcUuid: UUID): Boolean =
         activePoliceCalls.containsKey(npcUuid) || activeKnifeAssaults.containsKey(npcUuid)
 
-    // Both Citizens AND Police Officers are stealable full NPCs!
-    fun isStealableNpc(entity: LivingEntity): Boolean {
-        if (entity is Player || entity.isDead) return false
-        if (com.northcity.dialog.shop.ShopManager.isShopNpc(entity)) return false
-        if (com.northcity.dialog.sales.DealerManager.isDealerNpc(entity)) return false
-        if (com.northcity.dialog.phone.SupplierManager.isMeetupSupplierNpc(entity)) return false
-        if (com.northcity.dialog.phone.CustomerOrderManager.isOrderNpc(entity)) return false
-        if (entity.persistentDataContainer.has(stealableKey, PersistentDataType.BYTE)) return true
-        if (PoliceWantedManager.isCop(entity)) return true
-        if (entity.hasMetadata("NPC")) return true
-        return entity is Villager
+    fun isStealableNpc(entity: LivingEntity): Boolean = false // Zero Villagers — all NPCs use FancyNpcs!
+
+    /**
+     * Spawns a human-skinned FancyNpc Citizen or Homeless NPC (zero Villagers!).
+     */
+    fun spawnTestCitizen(location: Location, name: String = "North City Citizen", jobId: String = "citizen", skin: String = ""): ManagedFancyNpc {
+        spawnedCitizenCounter++
+        val cleanKey = "nc_${jobId.lowercase()}_${spawnedCitizenCounter}_${location.blockX}_${location.blockZ}".replace("-", "n")
+        val colHex = if (jobId.equals("homeless", true)) "#94A3B8" else "#FCC860"
+        return FancyNpcsHook.spawnManagedNpc(
+            key = cleanKey,
+            role = ManagedNpcRole.CITIZEN,
+            refId = cleanKey,
+            displayName = name,
+            miniMessageName = "<$colHex>$name",
+            jobId = jobId.lowercase(),
+            location = location,
+            skin = skin,
+            stealable = true,
+            turnToPlayer = false
+        )
     }
 
-    fun spawnTestCitizen(location: Location, name: String = "North City Citizen", jobId: String = "citizen"): LivingEntity {
-        val npc = location.world.spawnEntity(location, EntityType.VILLAGER) as Villager
-        npc.profession = Villager.Profession.NONE
-        npc.customName(Component.text(name, TextColor.color(0xFCC860)))
-        npc.isCustomNameVisible = true
-        npc.isPersistent = true
-        npc.removeWhenFarAway = false
-        npc.persistentDataContainer.set(stealableKey, PersistentDataType.BYTE, 1.toByte())
-        npc.persistentDataContainer.set(NpcLifeManager.jobIdKey, PersistentDataType.STRING, jobId.lowercase())
-        return npc
-    }
-
-    private fun isBehindNpc(player: Player, npc: LivingEntity, maxDist: Double): Boolean {
-        if (player.world != npc.world) return false
+    private fun isBehindLocation(player: Player, npcLoc: Location, maxDist: Double): Boolean {
+        if (player.world != npcLoc.world) return false
         val pLoc = player.location
-        val nLoc = npc.location
-        if (pLoc.distanceSquared(nLoc) > maxDist * maxDist) return false
+        if (pLoc.distanceSquared(npcLoc) > maxDist * maxDist) return false
 
-        val npcForward = nLoc.direction.clone().setY(0.0)
+        val npcForward = npcLoc.direction.clone().setY(0.0)
         if (npcForward.lengthSquared() < 0.0001) return true
         npcForward.normalize()
 
-        val toPlayer = pLoc.toVector().subtract(nLoc.toVector()).setY(0.0)
+        val toPlayer = pLoc.toVector().subtract(npcLoc.toVector()).setY(0.0)
         if (toPlayer.lengthSquared() < 0.0001) return true
         toPlayer.normalize()
 
         return npcForward.dot(toPlayer) < -0.15
     }
 
-    private fun findBestBehindNpc(player: Player): LivingEntity? {
+    private fun findBestBehindFancyNpc(player: Player): StealableFancyTarget? {
         val dist = DialogConfig.steal.behindDistance
-        var best: LivingEntity? = null
+        var best: StealableFancyTarget? = null
         var bestDistSq = Double.MAX_VALUE
 
-        for (ent in player.getNearbyEntities(dist, 2.0, dist)) {
-            val living = ent as? LivingEntity ?: continue
-            if (!isStealableNpc(living)) continue
-            if (isNpcBusy(living.uniqueId)) continue
-            if (!isBehindNpc(player, living, dist)) continue
+        for (target in FancyNpcsHook.allStealableTargets(player.world.name)) {
+            if (isNpcBusy(target.uuid)) continue
+            if (!isBehindLocation(player, target.location, dist)) continue
 
-            val dSq = player.location.distanceSquared(living.location)
+            val dSq = player.location.distanceSquared(target.location)
             if (dSq < bestDistSq) {
                 bestDistSq = dSq
-                best = living
+                best = target
             }
         }
         return best
@@ -335,7 +305,7 @@ object StealManager : Listener {
                 continue
             }
 
-            val target = findBestBehindNpc(player)
+            val target = findBestBehindFancyNpc(player)
             if (target == null) {
                 if (existing != null) {
                     runCatching { existing.display.remove() }
@@ -350,14 +320,14 @@ object StealManager : Listener {
                 .subtract(backDir.multiply(0.55))
                 .add(0.0, 1.45, 0.0)
 
-            val isCop = PoliceWantedManager.isCop(target)
-            val labelCol = if (isCop) TextColor.color(0x56B4FF) else TextColor.color(0xFCC860)
+            val labelCol = if (target.isCop) TextColor.color(0x56B4FF) else TextColor.color(0xFCC860)
 
-            if (existing != null && existing.npcUuid == target.uniqueId && existing.display.isValid) {
+            if (existing != null && existing.npcUuid == target.uuid && existing.display.isValid) {
                 existing.display.teleport(holoLoc)
             } else {
                 existing?.let { runCatching { it.display.remove() } }
-                val disp = target.world.spawn(holoLoc, TextDisplay::class.java) { td ->
+                val disp = target.location.world.spawn(holoLoc, TextDisplay::class.java) { td ->
+                    SafeStorage.tagManagedDisplay(td)
                     td.isVisibleByDefault = false
                     td.billboard = Display.Billboard.CENTER
                     td.isShadowed = true
@@ -368,61 +338,70 @@ object StealManager : Listener {
                     )
                 }
                 player.showEntity(plugin, disp)
-                activePrompts[uuid] = ActivePrompt(target.uniqueId, disp)
+                activePrompts[uuid] = ActivePrompt(target.uuid, disp)
             }
         }
     }
 
-    private fun pocketKey(day: Long, playerUuid: UUID, npcUuid: UUID): String = "$day:$playerUuid:$npcUuid"
+    /**
+     * Triggered by FancyNpcsHook when a sneaking player right-clicks any stealable FancyNpc!
+     */
+    fun tryStartFancySteal(player: Player, target: StealableFancyTarget): Boolean {
+        if (!DialogConfig.steal.enabled) return false
+        if (!player.isSneaking || isStealing(player.uniqueId)) return false
+        if (isNpcBusy(target.uuid)) return false
 
-    private fun getOrGenerateDailyPockets(player: Player, npc: LivingEntity, day: Long): Array<PocketLootItem?> {
-        val key = pocketKey(day, player.uniqueId, npc.uniqueId)
-        val pockets = dailyPockets.computeIfAbsent(key) {
-            if (dailyPockets.size > 2000) clearStaleDays(day)
-            val seed = day * 31L + player.uniqueId.mostSignificantBits xor npc.uniqueId.leastSignificantBits
-            val rng = Random(seed)
-            val jobId = NpcLifeManager.getJobId(npc)
-            val disarmed = PoliceWantedManager.isCop(npc) && NpcLifeManager.isCopDisarmed(npc)
-            com.northcity.dialog.jobs.JobRegistry.generatePocketSlots(jobId, disarmed, rng)
+        if (!isBehindLocation(player, target.location, DialogConfig.steal.behindDistance + 0.6)) {
+            player.sendMessage(
+                Component.text("[Steal] ", TextColor.color(0xFCC860), TextDecoration.BOLD)
+                    .append(Component.text("You must sneak directly BEHIND ${target.displayName} to pickpocket them!", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
+            )
+            return false
         }
 
-        // Dynamic safety check: if this cop was disarmed after pockets were cached, ensure pistol is removed!
-        if (PoliceWantedManager.isCop(npc) && NpcLifeManager.isCopDisarmed(npc)) {
+        val day = player.world.fullTime / 24_000L
+        openFancyNpcPockets(player, target, day)
+        return true
+    }
+
+    private fun pocketKey(day: Long, playerUuid: UUID, npcUuid: UUID): String = "$day:$playerUuid:$npcUuid"
+
+    private fun isTargetDisarmed(target: StealableFancyTarget, day: Long): Boolean {
+        if (!target.isCop) return false
+        val managed = FancyNpcsHook.getManagedByKey(target.key)
+        if (managed != null && managed.disarmedUntilDay > day) return true
+        if (target.profileId != null && NpcLifeManager.isProfileDisarmed(target.profileId, day)) return true
+        return false
+    }
+
+    private fun getOrGenerateDailyPockets(player: Player, target: StealableFancyTarget, day: Long): Array<PocketLootItem?> {
+        val key = pocketKey(day, player.uniqueId, target.uuid)
+        val disarmed = isTargetDisarmed(target, day)
+        val pockets = dailyPockets.computeIfAbsent(key) {
+            if (dailyPockets.size > 2000) clearStaleDays(day)
+            val seed = day * 31L + (player.uniqueId.mostSignificantBits xor target.uuid.leastSignificantBits)
+            val rng = Random(seed)
+            JobRegistry.generatePocketSlots(target.jobId, disarmed, rng)
+        }
+
+        if (disarmed) {
             for (i in 0 until 5) {
-                if (pockets[i]?.isPolicePistol == true) {
-                    pockets[i] = null
-                }
+                if (pockets[i]?.isPolicePistol == true) pockets[i] = null
             }
         }
         return pockets
     }
 
-    private fun pickWeightedCitizenLoot(rng: Random): PocketLootItem {
-        val roll = rng.nextDouble()
-        val tier = when {
-            roll < 0.48 -> StealDifficulty.COMMON
-            roll < 0.78 -> StealDifficulty.UNCOMMON
-            roll < 0.94 -> StealDifficulty.RARE
-            else -> StealDifficulty.EPIC
-        }
-        val pool = CITIZEN_LOOT_POOL.filter { it.difficulty == tier }
-        return pool[rng.nextInt(pool.size)]
-    }
-
-    private fun openNpcPockets(player: Player, npc: LivingEntity, day: Long) {
+    private fun openFancyNpcPockets(player: Player, target: StealableFancyTarget, day: Long) {
         activePrompts.remove(player.uniqueId)?.let { runCatching { it.display.remove() } }
 
-        val npcName = npc.customName()?.let {
-            net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(it)
-        } ?: "Citizen"
-
-        val pockets = getOrGenerateDailyPockets(player, npc, day)
-        val holder = NpcPocketHolder(player.uniqueId, npc.uniqueId, npcName, day)
-        val titleCol = if (PoliceWantedManager.isCop(npc)) TextColor.color(0x56B4FF) else TextColor.color(0xFCC860)
+        val pockets = getOrGenerateDailyPockets(player, target, day)
+        val holder = NpcPocketHolder(player.uniqueId, target, day)
+        val titleCol = if (target.isCop) TextColor.color(0x56B4FF) else TextColor.color(0xFCC860)
         val inv = Bukkit.createInventory(
             holder,
             InventoryType.HOPPER,
-            Component.text("$npcName's Bag", titleCol)
+            Component.text("${target.displayName}'s Bag", titleCol)
         )
         holder.inv = inv
 
@@ -435,23 +414,6 @@ object StealManager : Listener {
         player.openInventory(inv)
     }
 
-    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
-    fun onInteractNpc(event: PlayerInteractEntityEvent) {
-        if (event.hand != EquipmentSlot.HAND) return
-        if (!DialogConfig.steal.enabled) return
-        val player = event.player
-        if (!player.isSneaking || isStealing(player.uniqueId)) return
-
-        val npc = event.rightClicked as? LivingEntity ?: return
-        if (!isStealableNpc(npc)) return
-        if (isNpcBusy(npc.uniqueId)) return
-        if (!isBehindNpc(player, npc, DialogConfig.steal.behindDistance + 0.4)) return
-
-        event.isCancelled = true
-        val day = player.world.fullTime / 24_000L
-        openNpcPockets(player, npc, day)
-    }
-
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onHopperClick(event: InventoryClickEvent) {
         val holder = event.view.topInventory.holder as? NpcPocketHolder ?: return
@@ -462,12 +424,12 @@ object StealManager : Listener {
         val slot = event.slot
         if (slot !in 0..4) return
 
-        val key = pocketKey(holder.dayKey, player.uniqueId, holder.npcUuid)
+        val key = pocketKey(holder.dayKey, player.uniqueId, holder.target.uuid)
         val pockets = dailyPockets[key] ?: return
         val loot = pockets[slot] ?: return
 
         player.closeInventory()
-        startStealAttempt(player, holder.npcUuid, holder.npcName, holder.dayKey, slot, loot)
+        startStealAttempt(player, holder.target, holder.dayKey, slot, loot)
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -479,8 +441,7 @@ object StealManager : Listener {
 
     private fun startStealAttempt(
         player: Player,
-        npcUuid: UUID,
-        npcName: String,
+        target: StealableFancyTarget,
         dayKey: Long,
         slotIndex: Int,
         loot: PocketLootItem
@@ -493,46 +454,42 @@ object StealManager : Listener {
 
         val attempt = StealAttempt(
             player = player,
-            npcUuid = npcUuid,
-            npcName = npcName,
+            target = target,
             dayKey = dayKey,
             slotIndex = slotIndex,
             loot = loot,
-            greenStartPx = greenStart,
-            cursorPos = 2.0,
-            direction = 1.0
+            greenStartPx = greenStart
         )
         activeAttempts[player.uniqueId] = attempt
         renderAttempt(attempt)
     }
 
     private fun tickStealAttempts() {
-        val timeout = DialogConfig.steal.timeoutTicks
-        for (attempt in activeAttempts.values.toList()) {
+        val iter = activeAttempts.entries.iterator()
+        while (iter.hasNext()) {
+            val (_, attempt) = iter.next()
             val player = attempt.player
             if (!player.isOnline || player.isDead) {
-                activeAttempts.remove(player.uniqueId)
+                iter.remove()
                 continue
             }
 
             attempt.ticksElapsed++
-            if (attempt.ticksElapsed >= timeout) {
-                activeAttempts.remove(player.uniqueId)
+            if (attempt.ticksElapsed > 20 * 14) {
+                iter.remove()
                 handleStealFail(attempt)
                 continue
             }
 
-            val speed = attempt.loot.difficulty.speedPxPerTick
-            attempt.cursorPos += speed * attempt.direction
-            val maxPx = (StealHudRenderer.TRACK_WIDTH - 2).toDouble()
-            if (attempt.cursorPos >= maxPx) {
-                attempt.cursorPos = maxPx
+            attempt.cursorPos += attempt.direction * attempt.loot.difficulty.speedPxPerTick
+            val maxPos = (StealHudRenderer.TRACK_WIDTH - 4).toDouble()
+            if (attempt.cursorPos >= maxPos) {
+                attempt.cursorPos = maxPos
                 attempt.direction = -1.0
-            } else if (attempt.cursorPos <= 1.0) {
-                attempt.cursorPos = 1.0
+            } else if (attempt.cursorPos <= 0.0) {
+                attempt.cursorPos = 0.0
                 attempt.direction = 1.0
             }
-
             renderAttempt(attempt)
         }
     }
@@ -587,30 +544,24 @@ object StealManager : Listener {
         val success = cursorPx in attempt.greenStartPx..greenEnd
 
         DialogManager.refreshPlayerNow(attempt.player)
-
-        if (success) {
-            handleStealSuccess(attempt)
-        } else {
-            handleStealFail(attempt)
-        }
+        if (success) handleStealSuccess(attempt) else handleStealFail(attempt)
     }
 
     private fun handleStealSuccess(attempt: StealAttempt) {
         val player = attempt.player
-        val key = pocketKey(attempt.dayKey, player.uniqueId, attempt.npcUuid)
+        val target = attempt.target
+        val key = pocketKey(attempt.dayKey, player.uniqueId, target.uuid)
         val pockets = dailyPockets[key]
         if (pockets != null && attempt.slotIndex in 0..4) {
             pockets[attempt.slotIndex] = null
         }
 
-        val npc = Bukkit.getEntity(attempt.npcUuid) as? LivingEntity
-
-        // If player stole a Police Pistol, disarm that officer for the rest of today!
-        if (attempt.loot.isPolicePistol && npc != null) {
-            NpcLifeManager.disarmCopUntilDay(npc, attempt.dayKey + 1L)
+        // If player stole a Police Pistol, disarm this FancyNpc Officer for the rest of today!
+        if (attempt.loot.isPolicePistol) {
+            FancyNpcsHook.getManagedByKey(target.key)?.let { it.disarmedUntilDay = attempt.dayKey + 1L }
+            target.profileId?.let { NpcLifeManager.disarmProfileUntilDay(it, attempt.dayKey + 1L) }
         }
 
-        // Grant Cash, Weapons Plugin Hook Command, or ItemStack!
         when {
             attempt.loot.cashValue > 0.0 -> {
                 MoneyEffectManager.depositCashWithEffect(player, attempt.loot.cashValue)
@@ -618,9 +569,7 @@ object StealManager : Listener {
             }
             attempt.loot.pluginGiveCommand.isNotBlank() -> {
                 val cmd = PlatformHooks.resolvePlaceholders(player, attempt.loot.pluginGiveCommand).removePrefix("/").trim()
-                if (cmd.isNotEmpty()) {
-                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd)
-                }
+                if (cmd.isNotEmpty()) Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd)
             }
             else -> {
                 val leftovers = player.inventory.addItem(attempt.loot.toRewardItemStack())
@@ -636,112 +585,91 @@ object StealManager : Listener {
         }
 
         val hasMore = pockets?.any { it != null } == true
-        if (hasMore && npc != null && !npc.isDead && player.isOnline) {
+        if (hasMore && player.isOnline) {
             Bukkit.getScheduler().runTaskLater(plugin, Runnable {
-                if (player.isOnline && !npc.isDead && !isStealing(player.uniqueId)) {
-                    openNpcPockets(player, npc, attempt.dayKey)
+                if (player.isOnline && !isStealing(player.uniqueId)) {
+                    openFancyNpcPockets(player, target, attempt.dayKey)
                 }
             }, 4L)
         } else {
             player.sendMessage(
                 Component.text("[Steal] ", TextColor.color(0x5BFF82), TextDecoration.BOLD)
-                    .append(Component.text("Cleared all items from ${attempt.npcName}'s bag!", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
+                    .append(Component.text("Cleared all items from ${target.displayName}'s bag!", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
             )
         }
     }
 
     private fun handleStealFail(attempt: StealAttempt) {
         val player = attempt.player
+        val target = attempt.target
         runCatching {
             val s = Sound.sound(Key.key("minecraft:entity.villager.no"), Sound.Source.MASTER, 0.85f, 0.9f)
             player.playSound(s, Sound.Emitter.self())
         }
 
-        val npc = Bukkit.getEntity(attempt.npcUuid) as? LivingEntity
-        if (npc == null || npc.isDead) {
-            PoliceWantedManager.triggerInvestigating(player)
-            return
-        }
+        target.profileId?.let { pid -> NpcLifeManager.addTrust(player.uniqueId, pid, -25) }
+        FancyNpcsHook.faceTowards(target.key, player.location)
+        NpcVoiceManager.speakForJob(player, target.jobId, target.displayName, target.location)
 
-        // Drop player's trust with this NPC if managed
-        NpcLifeManager.getProfileId(npc)?.let { pid ->
-            NpcLifeManager.addTrust(player.uniqueId, pid, -25)
-        }
-
-        // Turn NPC to stare directly at the thief
-        val lookDir = player.location.toVector().subtract(npc.location.toVector())
-        val rotLoc = npc.location.clone().setDirection(lookDir)
-        npc.setRotation(rotLoc.yaw, rotLoc.pitch)
-
-        // If caught pickpocketing a Police Officer -> immediate UNDER ARREST (5 units)!
-        if (PoliceWantedManager.isCop(npc)) {
+        if (target.isCop) {
             player.sendMessage(
-                Component.text("[${attempt.npcName}] ", TextColor.color(0x56B4FF), TextDecoration.BOLD)
+                Component.text("[${target.displayName}] ", TextColor.color(0x56B4FF), TextDecoration.BOLD)
                     .append(Component.text("Did you just reach for my belt?! You're under arrest!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
             )
             PoliceWantedManager.setPhase(player, WantedPhase.UNDER_ARREST, announce = true)
             return
         }
 
-        // Citizen reaction respects their individual YAML personality traits!
-        val profile = NpcLifeManager.getProfileId(npc)?.let { NpcLifeManager.getProfile(it) }
+        val profile = target.profileId?.let { NpcLifeManager.getProfile(it) }
         val knifeChance = profile?.personality?.knifeChanceOverride ?: DialogConfig.steal.knifeAttackChance
+        val canChase = FancyNpcsHook.getManagedByKey(target.key) != null
 
-        if (Math.random() < knifeChance) {
-            startKnifeAssault(npc, player, attempt.npcName)
+        if (canChase && Math.random() < knifeChance) {
+            startKnifeAssault(target, player)
         } else {
-            startPolicePhoneCall(npc, player, attempt.npcName)
+            startPolicePhoneCall(target, player)
         }
     }
 
-    private fun startKnifeAssault(npc: LivingEntity, player: Player, npcName: String) {
-        val knife = ItemStack(Material.IRON_SWORD).apply {
-            editMeta { meta -> meta.displayName(Component.text("Pocket Knife", NamedTextColor.RED)) }
-        }
-        npc.equipment?.setItemInMainHand(knife)
-
+    private fun startKnifeAssault(target: StealableFancyTarget, player: Player) {
         player.sendMessage(
-            Component.text("[$npcName] ", TextColor.color(0xFF5E5E), TextDecoration.BOLD)
+            Component.text("[${target.displayName}] ", TextColor.color(0xFF5E5E), TextDecoration.BOLD)
                 .append(Component.text("Caught you in my pockets! You're dead!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
         )
         runCatching {
             val s = Sound.sound(Key.key("minecraft:item.armor.equip_iron"), Sound.Source.MASTER, 0.85f, 1.3f)
             player.playSound(s, Sound.Emitter.self())
         }
-
-        activeKnifeAssaults[npc.uniqueId] = KnifeAssaultState(
-            npcUuid = npc.uniqueId,
+        activeKnifeAssaults[target.uuid] = KnifeAssaultState(
+            npcKey = target.key,
+            npcUuid = target.uuid,
+            npcName = target.displayName,
             targetPlayerUuid = player.uniqueId,
             remainingTicks = DialogConfig.steal.knifeChaseSeconds * 20
         )
     }
 
-    private fun startPolicePhoneCall(npc: LivingEntity, player: Player, npcName: String) {
-        val phone = ItemStack(Material.IRON_INGOT).apply {
-            editMeta { meta -> meta.displayName(Component.text("Smartphone", TextColor.color(0x56B4FF))) }
-        }
-        npc.equipment?.setItemInMainHand(phone)
-
-        player.sendMessage(
-            Component.text("[$npcName] ", TextColor.color(0xFCC860), TextDecoration.BOLD)
-                .append(Component.text("Hey! Stop right there — I'm calling the police!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
-        )
-
-        val totalTicks = (DialogConfig.police.copCallCountdownSeconds * 20.0).toInt().coerceAtLeast(40)
-        val holoLoc = npc.eyeLocation.clone().add(0.0, 0.65, 0.0)
-        val disp = npc.world.spawn(holoLoc, TextDisplay::class.java) { td ->
+    private fun startPolicePhoneCall(target: StealableFancyTarget, player: Player) {
+        val loc = FancyNpcsHook.getManagedByKey(target.key)?.location ?: target.location
+        val holo = loc.world.spawn(loc.clone().add(0.0, 2.35, 0.0), TextDisplay::class.java) { td ->
+            SafeStorage.tagManagedDisplay(td)
             td.billboard = Display.Billboard.CENTER
             td.isShadowed = true
-            td.backgroundColor = Color.fromARGB(195, 16, 18, 26)
-            td.text(buildPhoneBarComponent(1.0, DialogConfig.police.copCallCountdownSeconds))
+            td.backgroundColor = Color.fromARGB(190, 28, 12, 12)
+            td.text(Component.text("☎ CALLING POLICE...", TextColor.color(0xFF5E5E), TextDecoration.BOLD))
         }
-
-        activePoliceCalls[npc.uniqueId] = PoliceCallEventState(
-            npcUuid = npc.uniqueId,
+        player.sendMessage(
+            Component.text("[${target.displayName}] ", TextColor.color(0xFCC860), TextDecoration.BOLD)
+                .append(Component.text("Thief!! I'm calling North City PD right now!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+        )
+        activePoliceCalls[target.uuid] = PoliceCallState(
+            npcKey = target.key,
+            npcUuid = target.uuid,
+            npcName = target.displayName,
+            npcLocation = loc.clone(),
             targetPlayerUuid = player.uniqueId,
-            display = disp,
-            totalTicks = totalTicks,
-            remainingTicks = totalTicks
+            display = holo,
+            remainingTicks = DialogConfig.steal.policeCallSeconds * 20
         )
     }
 
@@ -749,92 +677,69 @@ object StealManager : Listener {
         val iter = activePoliceCalls.entries.iterator()
         while (iter.hasNext()) {
             val (_, call) = iter.next()
-            val npc = Bukkit.getEntity(call.npcUuid) as? LivingEntity
-            val player = Bukkit.getPlayer(call.targetPlayerUuid)
-
-            if (npc == null || npc.isDead || player == null || !player.isOnline) {
+            val target = Bukkit.getPlayer(call.targetPlayerUuid)
+            if (target == null || !target.isOnline || target.isDead) {
                 runCatching { call.display.remove() }
                 iter.remove()
                 continue
             }
 
-            val dir = player.location.toVector().subtract(npc.location.toVector())
-            val rot = npc.location.clone().setDirection(dir)
-            npc.setRotation(rot.yaw, rot.pitch)
-            call.display.teleport(npc.eyeLocation.clone().add(0.0, 0.65, 0.0))
-
             call.remainingTicks--
-            if (call.remainingTicks % 20 == 0 && call.remainingTicks > 0) {
-                runCatching {
-                    val s = Sound.sound(Key.key("minecraft:block.note_block.bit"), Sound.Source.MASTER, 0.55f, 1.8f)
-                    player.playSound(s, Sound.Emitter.self())
-                }
+            val liveLoc = FancyNpcsHook.getManagedByKey(call.npcKey)?.location ?: call.npcLocation
+            FancyNpcsHook.faceTowards(call.npcKey, target.location)
+            if (call.display.isValid) {
+                val secs = ((call.remainingTicks + 19) / 20).coerceAtLeast(1)
+                call.display.teleport(liveLoc.clone().add(0.0, 2.35, 0.0))
+                call.display.text(Component.text("☎ CALLING POLICE (${secs}s)", TextColor.color(0xFF5E5E), TextDecoration.BOLD))
             }
-
-            val ratio = (call.remainingTicks.toDouble() / call.totalTicks.toDouble()).coerceIn(0.0, 1.0)
-            val secs = (call.remainingTicks / 20.0).coerceAtLeast(0.0)
-            call.display.text(buildPhoneBarComponent(ratio, secs))
 
             if (call.remainingTicks <= 0) {
                 runCatching { call.display.remove() }
-                npc.equipment?.setItemInMainHand(ItemStack(Material.AIR))
                 iter.remove()
-                PoliceWantedManager.triggerInvestigating(player)
+                PoliceWantedManager.triggerInvestigating(target)
             }
         }
     }
 
-    private fun buildPhoneBarComponent(ratio: Double, secondsLeft: Double): Component {
-        val filled = (ratio * 10.0).roundToInt().coerceIn(0, 10)
-        val empty = 10 - filled
-        val secStr = String.format(java.util.Locale.US, "%.1fs", secondsLeft)
-        return Component.text("☎ CALLING POLICE ", TextColor.color(0xFF5E5E), TextDecoration.BOLD)
-            .append(Component.text(secStr, TextColor.color(0xFCC860), TextDecoration.BOLD))
-            .append(Component.newline())
-            .append(Component.text("█".repeat(filled), TextColor.color(0xFF5E5E)))
-            .append(Component.text("░".repeat(empty), TextColor.color(0x475569)))
-    }
-
     private fun tickKnifeAssaults() {
-        val dmg = DialogConfig.steal.knifeDamage
         val iter = activeKnifeAssaults.entries.iterator()
         while (iter.hasNext()) {
-            val (_, state) = iter.next()
-            val npc = Bukkit.getEntity(state.npcUuid) as? LivingEntity
-            val player = Bukkit.getPlayer(state.targetPlayerUuid)
-
-            if (npc == null || npc.isDead || player == null || !player.isOnline || player.isDead || npc.world != player.world) {
-                npc?.equipment?.setItemInMainHand(ItemStack(Material.AIR))
+            val (_, chase) = iter.next()
+            val managed = FancyNpcsHook.getManagedByKey(chase.npcKey)
+            val target = Bukkit.getPlayer(chase.targetPlayerUuid)
+            if (managed == null || target == null || !target.isOnline || target.isDead || managed.location.world != target.world) {
                 iter.remove()
                 continue
             }
 
-            state.remainingTicks--
-            if (state.remainingTicks <= 0 || npc.location.distanceSquared(player.location) > 26.0 * 26.0) {
-                npc.equipment?.setItemInMainHand(ItemStack(Material.AIR))
+            chase.remainingTicks--
+            if (chase.remainingTicks <= 0) {
                 iter.remove()
                 continue
             }
 
-            val delta = player.location.toVector().subtract(npc.location.toVector())
-            val distSq = delta.lengthSquared()
-            val rot = npc.location.clone().setDirection(delta)
-            npc.setRotation(rot.yaw, rot.pitch)
+            val distSq = managed.location.distanceSquared(target.location)
+            if (distSq > 26.0 * 26.0) {
+                iter.remove()
+                continue
+            }
 
-            if (distSq > 2.2 * 2.2) {
-                val step = delta.clone().setY(0.0)
-                if (step.lengthSquared() > 0.001) {
-                    val v = step.normalize().multiply(0.30)
-                    npc.velocity = org.bukkit.util.Vector(v.x, npc.velocity.y, v.z)
-                }
+            if (distSq > 1.8 * 1.8) {
+                FancyNpcsHook.stepMoveTowards(chase.npcKey, target.location, 0.25)
             } else {
-                if (state.attackCooldown <= 0) {
-                    state.attackCooldown = 20
-                    npc.swingMainHand()
-                    player.damage(dmg, npc)
+                FancyNpcsHook.faceTowards(chase.npcKey, target.location)
+            }
+
+            if (chase.attackCooldownTicks > 0) {
+                chase.attackCooldownTicks--
+            } else if (distSq <= 2.3 * 2.3) {
+                chase.attackCooldownTicks = 18
+                target.damage(DialogConfig.steal.knifeDamage)
+                runCatching {
+                    val s = Sound.sound(Key.key("minecraft:entity.player.attack.crit"), Sound.Source.MASTER, 0.8f, 1.15f)
+                    target.playSound(s, Sound.Emitter.self())
                 }
             }
-            if (state.attackCooldown > 0) state.attackCooldown--
         }
     }
 

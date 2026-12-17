@@ -15,7 +15,7 @@ class NorthCityPapiExpansion(private val plugin: Plugin) : PlaceholderExpansion(
 
     override fun getAuthor(): String = "NorthCity"
 
-    override fun getVersion(): String = "4.2.0"
+    override fun getVersion(): String = "4.6.0"
 
     override fun persist(): Boolean = true
 

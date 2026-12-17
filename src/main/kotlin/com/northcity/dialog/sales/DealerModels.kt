@@ -18,7 +18,7 @@ data class DealerDefinition(
     val maxSlots: Int,
     val saleIntervalSeconds: Int,
     val accentColor: TextColor,
-    val profession: String = "NITWIT"
+    val skin: String = ""
 )
 
 data class DealerStockSlot(
@@ -43,8 +43,10 @@ data class PlayerDealerState(
 
 data class SpawnedDealerNpc(
     val entityUuid: UUID,
+    val fancyKey: String,
     val dealerId: String,
     val displayName: String,
+    val skin: String,
     val worldName: String,
     val x: Double,
     val y: Double,

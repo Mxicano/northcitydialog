@@ -132,7 +132,8 @@ object SafeStorage {
             "atms.yml",
             "supplier_pay_stashes.yml",
             "supplier_debts.yml",
-            "supplier_pay_slots.yml"
+            "supplier_pay_slots.yml",
+            "fancy_npcs_links.yml"
         )
         var migrated = 0
         for (name in dataFiles) {

@@ -22,7 +22,10 @@ import com.northcity.dialog.furniture.PlantFurnitureManager
 import com.northcity.dialog.jobs.JobRegistry
 import com.northcity.dialog.property.PropertyManager
 import com.northcity.dialog.quest.ObjectiveManager
+import com.northcity.dialog.admin.AdminSetupMenuManager
+import com.northcity.dialog.compat.FancyNpcsHook
 import com.northcity.dialog.compat.WorldGuardHook
+import com.northcity.dialog.sales.StreetSaleManager
 import com.northcity.dialog.util.DatabaseManager
 import com.northcity.dialog.economy.BankManager
 import com.northcity.dialog.gameplay.CinematicTitleManager
@@ -110,6 +113,13 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 )
                 DialogManager.start(session)
             }
+
+            "setup", "admin" -> {
+                if (sender !is Player) { playerOnly(sender); return true }
+                AdminSetupMenuManager.openDashboard(sender)
+            }
+
+            "sale", "sales" -> handleSaleCommand(sender, args)
 
             "rank", "xp" -> handleRankCommand(sender, args)
 
@@ -279,7 +289,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     " | Cash: $c | Bank: $b | Police: $phase"
                 } else ""
                 sender.sendMessage(
-                    Component.text("[NorthCityDialog v4.2.0] ", accent)
+                    Component.text("[NorthCityDialog v4.6.0] ", accent)
                         .append(Component.text("Day $day | NPCs: ${NpcLifeManager.count()} | Nodes: ${WaypointGraph.count()} | Vault: ${MoneyHook.isVaultConnected()}$extra", NamedTextColor.GRAY))
                 )
             }
@@ -287,7 +297,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
             else -> {
                 sender.sendMessage(
                     Component.text("Usage: ", accent)
-                        .append(Component.text("/ncdialog <test|start|say|rank|atm|bank|cinematic|reset|intro|db|customer|phone|map|stash|meetup|supplier|dealer|shop|eco|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>", NamedTextColor.WHITE))
+                        .append(Component.text("/ncdialog <setup|test|start|say|sale|rank|atm|bank|cinematic|reset|intro|db|customer|phone|map|stash|meetup|supplier|dealer|shop|eco|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>", NamedTextColor.WHITE))
                 )
             }
         }
@@ -487,7 +497,8 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     sender.sendMessage(Component.text("Usage: /ncdialog customer spawn <customer_id>", NamedTextColor.YELLOW))
                     return
                 }
-                val rec = CustomerOrderManager.spawnCustomerNpc(sender.location, cid)
+                val skinArg = args.getOrNull(3)
+                val rec = CustomerOrderManager.spawnCustomerNpc(sender.location, cid, skinArg)
                 if (rec == null) {
                     sender.sendMessage(Component.text("Unknown customer '$cid'. Run /ncdialog customer list.", NamedTextColor.RED))
                     return
@@ -522,7 +533,146 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     sender.sendMessage(Component.text("[Customer] Unlocked '$cid' for ${target.name}.", NamedTextColor.GREEN))
                 }
             }
-            else -> sender.sendMessage(Component.text("Usage: /ncdialog customer <spawn|unlock|remove|list>", NamedTextColor.YELLOW))
+            "region" -> {
+                if (args.size < 4) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog customer region <customer_id> <wg_region_id>", NamedTextColor.YELLOW))
+                    return
+                }
+                val cid = args[2]
+                val reg = args[3]
+                if (CustomerOrderManager.setCustomerRegion(cid, reg)) {
+                    sender.sendMessage(Component.text("[Customer] Bound '$cid' to WorldGuard region '$reg'!", NamedTextColor.GREEN))
+                } else {
+                    sender.sendMessage(Component.text("Unknown customer '$cid'.", NamedTextColor.RED))
+                }
+            }
+            "walktest" -> {
+                if (sender !is Player) { playerOnly(sender); return }
+                val cid = args.getOrNull(2)
+                val ord = CustomerOrderManager.forceTestWalkingOrder(sender, cid)
+                if (ord != null) {
+                    sender.sendMessage(Component.text("[Walk Test] ${ord.customerName} started walking to '${ord.meetupLabel}'!", NamedTextColor.GREEN))
+                } else {
+                    sender.sendMessage(Component.text("Could not start walking meetup test.", NamedTextColor.RED))
+                }
+            }
+            "interact" -> {
+                val cid = args.getOrNull(2) ?: run {
+                    sender.sendMessage(Component.text("Usage: /ncdialog customer interact <customer_id> <player>", NamedTextColor.YELLOW))
+                    return
+                }
+                val target = if (args.size >= 4) Bukkit.getPlayerExact(args[3]) else (sender as? Player)
+                if (target == null) { sender.sendMessage(Component.text("Specify an online player.", NamedTextColor.RED)); return }
+                if (!CustomerOrderManager.handleExternalCustomerInteract(target, cid, target.location)) {
+                    if (CustomerOrderManager.getCustomer(cid) == null) {
+                        sender.sendMessage(Component.text("Unknown customer '$cid'. Run /ncdialog customer list.", NamedTextColor.RED))
+                    }
+                }
+            }
+            "spawnfancy" -> {
+                if (sender !is Player) { playerOnly(sender); return }
+                val cid = args.getOrNull(2) ?: run {
+                    sender.sendMessage(Component.text("Usage: /ncdialog customer spawnfancy <customer_id> [skin_name_or_url]", NamedTextColor.YELLOW))
+                    return
+                }
+                val skin = args.getOrNull(3)
+                if (!FancyNpcsHook.spawnFancyCustomer(sender, cid, skin)) {
+                    if (FancyNpcsHook.isAvailable()) {
+                        sender.sendMessage(Component.text("Unknown customer '$cid'. Run /ncdialog customer list.", NamedTextColor.RED))
+                    }
+                    return
+                }
+                sender.sendMessage(
+                    Component.text("[FancyNpcs Customer] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(Component.text("Spawned human FancyNpc '$cid' & linked it for Free Samples, Street Sales & Phone Orders!", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+                )
+            }
+            "link" -> {
+                if (args.size < 4) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog customer link <fancy_npc_name> <customer_id>", NamedTextColor.YELLOW))
+                    return
+                }
+                val fancyName = args[2]
+                val cid = args[3]
+                if (!FancyNpcsHook.linkCustomer(fancyName, cid)) {
+                    sender.sendMessage(Component.text("Unknown customer '$cid'. Run /ncdialog customer list.", NamedTextColor.RED))
+                    return
+                }
+                sender.sendMessage(
+                    Component.text("[FancyNpcs] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(Component.text("Linked FancyNpc '$fancyName' -> Customer '$cid' (Free Samples + Street Sales + Scheduled Orders active!).", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+                )
+            }
+            "unlink" -> {
+                val fancyName = args.getOrNull(2) ?: return
+                if (FancyNpcsHook.unlinkCustomer(fancyName)) {
+                    sender.sendMessage(Component.text("[FancyNpcs] Unlinked '$fancyName'.", NamedTextColor.YELLOW))
+                } else {
+                    sender.sendMessage(Component.text("No FancyNpcs customer link found for '$fancyName'.", NamedTextColor.RED))
+                }
+            }
+            "links" -> {
+                val links = FancyNpcsHook.allCustomerLinks()
+                sender.sendMessage(
+                    Component.text("[FancyNpcs Customer Links (${links.size})] ", accent)
+                        .append(Component.text(if (links.isEmpty()) "None" else links.entries.joinToString(", ") { "${it.key}->${it.value}" }, NamedTextColor.WHITE))
+                )
+            }
+            else -> sender.sendMessage(Component.text("Usage: /ncdialog customer <spawnfancy|link|unlink|links|interact|spawn|unlock|remove|list>", NamedTextColor.YELLOW))
+        }
+    }
+
+    private fun handleSaleCommand(sender: CommandSender, args: Array<out String>) {
+        when (args.getOrNull(1)?.lowercase()) {
+            "open" -> {
+                if (args.size < 4) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog sale open <player> <npc_key> [Display Name...]", NamedTextColor.YELLOW))
+                    return
+                }
+                val target = Bukkit.getPlayerExact(args[2]) ?: run { notOnline(sender, args[2]); return }
+                val npcKey = args[3].lowercase()
+                val display = args.drop(4).joinToString(" ").ifBlank {
+                    npcKey.replace("_", " ").split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                }
+                StreetSaleManager.openCitizenDealDialog(target, null, "fancy:$npcKey", target.location, null, display, null)
+            }
+            "spawnfancy" -> {
+                if (sender !is Player) { playerOnly(sender); return }
+                val npcName = args.getOrNull(2) ?: run {
+                    sender.sendMessage(Component.text("Usage: /ncdialog sale spawnfancy <npc_name> [skin] [Display Name...]", NamedTextColor.YELLOW))
+                    return
+                }
+                val skin = args.getOrNull(3)
+                val display = args.drop(4).joinToString(" ").takeIf { it.isNotBlank() }
+                if (FancyNpcsHook.spawnFancyStreetCitizen(sender, npcName, skin, display)) {
+                    sender.sendMessage(Component.text("[FancyNpcs] Spawned human street-sale citizen '$npcName'! Hold a Baggie/Jar/Brick & right-click them.", NamedTextColor.GREEN))
+                }
+            }
+            "link" -> {
+                val fancyName = args.getOrNull(2) ?: run {
+                    sender.sendMessage(Component.text("Usage: /ncdialog sale link <fancy_npc_name> [Display Name...]", NamedTextColor.YELLOW))
+                    return
+                }
+                val display = args.drop(3).joinToString(" ").takeIf { it.isNotBlank() }
+                FancyNpcsHook.linkStreetCitizen(fancyName, display)
+                sender.sendMessage(Component.text("[FancyNpcs] Enabled direct Street Sales on FancyNpc '$fancyName'!", NamedTextColor.GREEN))
+            }
+            "unlink" -> {
+                val fancyName = args.getOrNull(2) ?: return
+                if (FancyNpcsHook.unlinkStreetCitizen(fancyName)) {
+                    sender.sendMessage(Component.text("[FancyNpcs] Removed street-sale link from '$fancyName'.", NamedTextColor.YELLOW))
+                } else {
+                    sender.sendMessage(Component.text("No street-sale link found for '$fancyName'.", NamedTextColor.RED))
+                }
+            }
+            "links" -> {
+                val links = FancyNpcsHook.allCitizenLinks()
+                sender.sendMessage(
+                    Component.text("[FancyNpcs Street-Sale Citizens (${links.size})] ", accent)
+                        .append(Component.text(if (links.isEmpty()) "None" else links.entries.joinToString(", ") { "${it.key} (${it.value})" }, NamedTextColor.WHITE))
+                )
+            }
+            else -> sender.sendMessage(Component.text("Usage: /ncdialog sale <open|spawnfancy|link|unlink|links>", NamedTextColor.YELLOW))
         }
     }
 
@@ -697,6 +847,17 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 val label = args.drop(3).joinToString(" ").ifBlank { id }
                 val rec = SupplierManager.addMeetupSpot(id, label, sender.location)
                 sender.sendMessage(Component.text("[Meetup] Added Meetup Spot '${rec.id}' (${rec.label}) at X:${rec.x.toInt()}, Y:${rec.y.toInt()}, Z:${rec.z.toInt()}!", NamedTextColor.GREEN))
+            }
+            "region" -> {
+                if (args.size < 4) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog meetup region <spot_id> <wg_region_id>", NamedTextColor.YELLOW))
+                    return
+                }
+                if (SupplierManager.setMeetupSpotRegion(args[2], args[3])) {
+                    sender.sendMessage(Component.text("[Meetup] Bound spot '${args[2]}' to WorldGuard region '${args[3]}'!", NamedTextColor.GREEN))
+                } else {
+                    sender.sendMessage(Component.text("Meetup spot '${args[2]}' not found.", NamedTextColor.RED))
+                }
             }
             "remove", "delete" -> {
                 val id = args.getOrNull(2) ?: run {
@@ -882,7 +1043,9 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     sender.sendMessage(Component.text("Specify an online player.", NamedTextColor.RED))
                     return
                 }
-                if (!ShopManager.openShop(target, shopId, 0)) {
+                val direct = args.any { it.equals("direct", ignoreCase = true) }
+                val ok = if (direct) ShopManager.openShop(target, shopId, 0) else ShopManager.openShopDialog(target, shopId, target.location)
+                if (!ok && ShopManager.getShop(shopId) == null) {
                     sender.sendMessage(Component.text("Shop '$shopId' not found. Available: ${ShopManager.shopIds().joinToString(", ")}", NamedTextColor.RED))
                 }
             }
@@ -1446,6 +1609,37 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     sender.sendMessage(Component.text("Could not link '$a' and '$b' (ensure both exist in the same world).", NamedTextColor.RED))
                 }
             }
+            "unlink" -> {
+                val a = args.getOrNull(2)
+                val b = args.getOrNull(3)
+                if (a.isNullOrBlank() || b.isNullOrBlank()) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog node unlink <node1> <node2>", NamedTextColor.YELLOW))
+                    return
+                }
+                if (WaypointGraph.unlink(a, b)) {
+                    sender.sendMessage(Component.text("[NorthCity Nodes] Unlinked '$a' <-> '$b'.", NamedTextColor.YELLOW))
+                } else {
+                    sender.sendMessage(Component.text("No link found between '$a' and '$b'.", NamedTextColor.RED))
+                }
+            }
+            "autolink" -> {
+                val radius = args.getOrNull(2)?.toDoubleOrNull()?.coerceIn(4.0, 64.0) ?: 24.0
+                val worldName = (sender as? Player)?.world?.name
+                val added = WaypointGraph.autoLinkNearby(worldName, radius)
+                sender.sendMessage(Component.text("[NorthCity Nodes] Auto-linked $added street connection(s) within ${radius.toInt()}m!", NamedTextColor.GREEN))
+            }
+            "debug" -> {
+                if (sender !is Player) { playerOnly(sender); return }
+                AdminSetupMenuManager.toggleNodeDebugParticles(sender)
+            }
+            "check" -> {
+                val wName = (sender as? Player)?.world?.name ?: Bukkit.getWorlds().first().name
+                val rep = WaypointGraph.checkConnectivity(wName)
+                sender.sendMessage(Component.text("[Waypoints Check] Nodes: ${rep.totalNodes} | Links: ${rep.totalLinks} | Groups: ${rep.componentCount} | Isolated: ${rep.isolatedNodeIds.size}", NamedTextColor.AQUA))
+                if (rep.isolatedNodeIds.isNotEmpty()) {
+                    sender.sendMessage(Component.text("Isolated: ${rep.isolatedNodeIds.joinToString(", ")}", NamedTextColor.RED))
+                }
+            }
             "remove" -> {
                 val id = args.getOrNull(2)
                 if (id.isNullOrBlank()) {
@@ -1507,6 +1701,17 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     Component.text("[NorthCity Life] ", accent)
                         .append(Component.text("Created scheduled ${profile.role} '${profile.name}' (npcs/${profile.id}.yml) with home node '${profile.homeNodeId}'.", NamedTextColor.GREEN))
                 )
+            }
+            "region" -> {
+                if (args.size < 4) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog npc region <profile_id> <wg_region_id>", NamedTextColor.YELLOW))
+                    return
+                }
+                if (NpcLifeManager.setProfileRegion(args[2], args[3])) {
+                    sender.sendMessage(Component.text("[NorthCity Life] Bound NPC '${args[2]}' to WorldGuard region '${args[3]}'!", NamedTextColor.GREEN))
+                } else {
+                    sender.sendMessage(Component.text("Unknown NPC profile '${args[2]}'.", NamedTextColor.RED))
+                }
             }
             "list" -> {
                 val day = NpcLifeManager.currentInGameDay()
@@ -1613,13 +1818,13 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
         args: Array<out String>
     ): MutableList<String> {
         return when (args.size) {
-            1 -> listOf("test", "start", "say", "rank", "atm", "bank", "cinematic", "reset", "intro", "db", "customer", "phone", "map", "stash", "meetup", "supplier", "dealer", "shop", "eco", "catalog", "item", "plant", "quest", "farm", "machine", "job", "prop", "node", "npc", "trust", "time", "police", "moneyfx", "close", "list", "reload", "status")
+            1 -> listOf("setup", "test", "start", "say", "sale", "rank", "atm", "bank", "cinematic", "reset", "intro", "db", "customer", "phone", "map", "stash", "meetup", "supplier", "dealer", "shop", "eco", "catalog", "item", "plant", "quest", "farm", "machine", "job", "prop", "node", "npc", "trust", "time", "police", "moneyfx", "close", "list", "reload", "status")
                 .filter { it.startsWith(args[0], ignoreCase = true) }
                 .toMutableList()
             2 -> when (args[0].lowercase()) {
                 "start", "say", "close", "trust" -> Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[1], true) }.toMutableList()
                 "police" -> listOf("investigating", "arrest", "dead", "clear").filter { it.startsWith(args[1], true) }.toMutableList()
-                "npc" -> listOf("spawn", "create", "list", "info", "respawn").filter { it.startsWith(args[1], true) }.toMutableList()
+                "npc" -> listOf("spawn", "create", "region", "list", "info", "respawn").filter { it.startsWith(args[1], true) }.toMutableList()
                 "rank", "xp" -> listOf("get", "set", "addxp", "unlocks", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "atm" -> listOf("add", "remove", "list", "open").filter { it.startsWith(args[1], true) }.toMutableList()
                 "bank" -> listOf("open").filter { it.startsWith(args[1], true) }.toMutableList()
@@ -1627,11 +1832,12 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 "reset", "wipe" -> Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[1], true) }.toMutableList()
                 "intro" -> listOf("start", "done", "reset", "status").filter { it.startsWith(args[1], true) }.toMutableList()
                 "db", "database" -> listOf("status", "migrate").filter { it.startsWith(args[1], true) }.toMutableList()
-                "customer", "customers" -> listOf("spawn", "unlock", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
+                "sale", "sales" -> listOf("open", "spawnfancy", "link", "unlink", "links").filter { it.startsWith(args[1], true) }.toMutableList()
+                "customer", "customers" -> listOf("region", "walktest", "interact", "spawnfancy", "link", "unlink", "links", "spawn", "unlock", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "phone" -> listOf("open", "give", "testorder").filter { it.startsWith(args[1], true) }.toMutableList()
                 "map" -> listOf("aerial", "open", "item", "clear", "poi").filter { it.startsWith(args[1], true) }.toMutableList()
                 "stash", "stashes" -> listOf("give", "add", "remove", "list", "paygive", "payadd", "payremove", "paylist").filter { it.startsWith(args[1], true) }.toMutableList()
-                "meetup", "meetups" -> listOf("add", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
+                "meetup", "meetups" -> listOf("add", "region", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "supplier", "suppliers" -> listOf("trust", "debt", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "dealer", "dealers" -> listOf("spawn", "open", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "shop", "shops" -> listOf("spawn", "open", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
@@ -1644,7 +1850,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 "machine" -> listOf("give").filter { it.startsWith(args[1], true) }.toMutableList()
                 "job" -> listOf("list", "info").filter { it.startsWith(args[1], true) }.toMutableList()
                 "prop", "property" -> listOf("create", "delete", "list", "pos1", "pos2", "save", "give", "invite", "kick", "exit").filter { it.startsWith(args[1], true) }.toMutableList()
-                "node" -> listOf("add", "link", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
+                "node" -> listOf("add", "link", "unlink", "autolink", "debug", "check", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "moneyfx" -> (listOf("cash", "bank") + Bukkit.getOnlinePlayers().map { it.name }).filter { it.startsWith(args[1], true) }.toMutableList()
                 else -> mutableListOf()
             }
@@ -1656,9 +1862,15 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     "info", "respawn" -> NpcLifeManager.allProfiles().map { it.id }.filter { it.startsWith(args[2], true) }.toMutableList()
                     else -> mutableListOf()
                 }
+                "sale", "sales" -> when (args[1].lowercase()) {
+                    "open" -> Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[2], true) }.toMutableList()
+                    "unlink" -> FancyNpcsHook.allCitizenLinks().keys.filter { it.startsWith(args[2], true) }.toMutableList()
+                    else -> mutableListOf()
+                }
                 "customer", "customers" -> when (args[1].lowercase()) {
-                    "spawn" -> CustomerOrderManager.customerIds().filter { it.startsWith(args[2], true) }.toMutableList()
+                    "spawn", "spawnfancy", "interact" -> CustomerOrderManager.customerIds().filter { it.startsWith(args[2], true) }.toMutableList()
                     "unlock" -> Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[2], true) }.toMutableList()
+                    "unlink" -> FancyNpcsHook.allCustomerLinks().keys.filter { it.startsWith(args[2], true) }.toMutableList()
                     else -> mutableListOf()
                 }
                 "phone" -> Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[2], true) }.toMutableList()
@@ -1670,7 +1882,12 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     else -> mutableListOf()
                 }
                 "meetup", "meetups" -> if (args[1].equals("remove", true)) SupplierManager.allMeetupSpots().map { it.id }.filter { it.startsWith(args[2], true) }.toMutableList() else mutableListOf()
-                "customer", "customers" -> if (args[1].equals("unlock", true)) (listOf("all") + CustomerOrderManager.customerIds()).filter { it.startsWith(args[3], true) }.toMutableList() else mutableListOf()
+                "customer", "customers" -> when (args[1].lowercase()) {
+                    "unlock" -> (listOf("all") + CustomerOrderManager.customerIds()).filter { it.startsWith(args[3], true) }.toMutableList()
+                    "interact" -> Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[3], true) }.toMutableList()
+                    "link" -> CustomerOrderManager.customerIds().filter { it.startsWith(args[3], true) }.toMutableList()
+                    else -> mutableListOf()
+                }
                 "supplier", "suppliers" -> if (args[1].lowercase() in listOf("trust", "debt")) Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[2], true) }.toMutableList() else mutableListOf()
                 "dealer", "dealers" -> when (args[1].lowercase()) {
                     "spawn", "open" -> DealerManager.dealerIds().filter { it.startsWith(args[2], true) }.toMutableList()
