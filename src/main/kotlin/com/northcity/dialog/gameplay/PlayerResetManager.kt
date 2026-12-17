@@ -60,6 +60,7 @@ object PlayerResetManager {
         BankManager.resetPlayer(uuid)
         RankManager.resetPlayer(uuid)
         DealerManager.resetPlayer(uuid)
+        com.northcity.dialog.phone.NpcNetworkManager.resetPlayer(uuid)
         CustomerOrderManager.resetPlayer(uuid)
         SupplierManager.resetPlayer(uuid)
         ProductCatalogManager.resetPlayer(uuid)
@@ -68,6 +69,7 @@ object PlayerResetManager {
         NpcLifeManager.resetPlayerTrust(uuid)
         PropertyManager.resetPlayer(target)
         InventoryLockManager.resetPlayer(uuid)
+        com.northcity.dialog.phone.PlayerTimeManager.resetPlayer(uuid)
 
         // 4. Clear inventory & armor, heal vitals, give fresh locked Slot-9 Smartphone
         target.inventory.clear()

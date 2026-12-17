@@ -569,8 +569,15 @@ object StreetSaleManager : Listener {
                 DialogManager.refreshPlayerNow(player)
             }
 
+            com.northcity.dialog.phone.NpcNetworkManager.recordCompletedDeal(player.uniqueId)
             holder.npcProfileId?.let { pid ->
                 NpcLifeManager.addTrust(player.uniqueId, pid, 8)
+                com.northcity.dialog.phone.NpcNetworkManager.checkAndTriggerInPersonReferral(
+                    player = player,
+                    speakerNpcId = pid,
+                    speakerName = holder.npcName,
+                    npcLocation = holder.dealLocation
+                )
             }
 
             playSound(player, "minecraft:entity.experience_orb.pickup", 1.4f)

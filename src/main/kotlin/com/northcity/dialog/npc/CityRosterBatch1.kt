@@ -5,6 +5,9 @@ import org.bukkit.plugin.Plugin
 import java.io.File
 
 object CityRosterBatch1 {
+    const val REGION_1_ID = "rustside"
+    const val REGION_1_NAME = "Rustside"
+
     val BUNDLED_SKIN_FILES: List<String> = listOf(
         "nc_cop_dante.png",
         "nc_cop_claire.png",
@@ -18,7 +21,9 @@ object CityRosterBatch1 {
         "nc_lawyer_sofia.png",
         "nc_courier_devon.png",
         "nc_janitor_hank.png",
-        "nc_dj_zara.png"
+        "nc_dj_zara.png",
+        "nc_pawn_sal.png",
+        "nc_foreman_elena.png"
     )
 
     val POLICE_SKINS: List<String> = listOf(
@@ -40,10 +45,12 @@ object CityRosterBatch1 {
         "sewer_tech.yml"
     )
 
-    /**
-     * Auto-extracts all 13 bundled realistic 64x64 skins directly into `plugins/FancyNpcs/skins/`
-     * so FancyNpcs loads them locally without any Mojang UUID lookup errors!
-     */
+    private val LEGACY_TEST_CUSTOMERS = listOf(
+        "dr_lena", "kyle_cooley", "austin_steiner", "kathy_henderson",
+        "jessi_waters", "beth_penn", "peter_file", "greg_figgle",
+        "donna_martin", "ludwig_meyer", "dean_webster", "genghis_barn", "mrs_ming"
+    )
+
     fun extractSkinsToFancyNpcs(plugin: Plugin, overwrite: Boolean = false): Int {
         val pluginsDir = plugin.dataFolder.parentFile ?: return 0
         val fancySkinsDir = File(pluginsDir, "FancyNpcs/skins")
@@ -66,16 +73,16 @@ object CityRosterBatch1 {
     }
 
     /**
-     * One-time clean migration (or manual re-install via `/ncdialog npc installbatch1`):
-     * 1. Deletes all legacy test NPCs & dialogues (`dr_lena`, `sewer_rico`, `officer_marcus`, `officer_kane`, `homeless_eddie`)
-     * 2. Installs Batch 1: 10 unique Citizens/Workers/Doctors + 3 Police Officers covering 24 hours
-     * 3. Installs 13 unique multi-page Dialogues (each ending with a clean Leave option)
-     * 4. Registers the 10 Citizens in `customers.yml` linked to their real walking FancyNpc bodies!
+     * Installs Region 1 ("Rustside" — Poor Starter District, OG Kush Only):
+     * - 10 Low-Budget Citizens ($65-$95)
+     * - 2 Higher-Budget Citizens ($170-$185: Sal Moretti & Elena Rostova)
+     * - 3 Police Officers patrolling Rustside 24 hours
+     * - 15 Full Interactive Dialogues & 15 Local Skins
      */
     fun ensureBatch1Installed(plugin: Plugin, forceReinstall: Boolean = false) {
         extractSkinsToFancyNpcs(plugin, overwrite = forceReinstall)
 
-        val flagFile = File(plugin.dataFolder, "roster_batch1_installed.flag")
+        val flagFile = File(plugin.dataFolder, "roster_region1_rustside_v1.flag")
         val npcsDir = File(plugin.dataFolder, "npcs")
         val dlgDir = File(plugin.dataFolder, "dialogues")
         npcsDir.mkdirs()
@@ -96,7 +103,6 @@ object CityRosterBatch1 {
             if (f.exists() && f.delete()) removedLegacy++
         }
 
-        // Clean legacy entries from npc_state.yml
         val stateFile = File(plugin.dataFolder, "npc_state.yml")
         if (stateFile.exists()) {
             val sy = YamlConfiguration.loadConfiguration(stateFile)
@@ -106,45 +112,39 @@ object CityRosterBatch1 {
             runCatching { sy.save(stateFile) }
         }
 
-        // 2. Write all 13 Batch-1 NPC profiles (3 Police + 10 Citizens)
+        // 2. Write all 15 Region 1 NPC profiles (3 Police + 12 Citizens)
         for ((id, yml) in NPC_YAMLS) {
-            val target = File(npcsDir, "$id.yml")
-            if (!target.exists() || forceReinstall) {
-                target.writeText(yml, Charsets.UTF_8)
-            }
+            File(npcsDir, "$id.yml").writeText(yml, Charsets.UTF_8)
         }
 
-        // 3. Write all 13 Batch-1 Interactive Dialogues
+        // 3. Write all 15 Interactive Dialogues
         for ((id, yml) in DIALOGUE_YAMLS) {
-            val target = File(dlgDir, "$id.yml")
-            if (!target.exists() || forceReinstall) {
-                target.writeText(yml, Charsets.UTF_8)
-            }
+            File(dlgDir, "$id.yml").writeText(yml, Charsets.UTF_8)
         }
 
-        // 4. Sync the 10 Batch-1 Citizens into customers.yml (and remove legacy `dr_lena`)
+        // 4. Sync the 12 Rustside OG-Kush-Only Citizens into customers.yml (and purge legacy test customers)
         val custFile = File(plugin.dataFolder, "customers.yml")
-        if (custFile.exists()) {
-            val cy = YamlConfiguration.loadConfiguration(custFile)
-            cy.set("customers.dr_lena", null)
-            for (c in BATCH1_CUSTOMER_ENTRIES) {
-                val base = "customers.${c.id}"
-                if (forceReinstall || !cy.contains(base)) {
-                    cy.set("$base.name", c.name)
-                    cy.set("$base.district", c.district)
-                    cy.set("$base.region-id", c.regionId)
-                    cy.set("$base.life-npc-id", c.id)
-                    cy.set("$base.skin", c.skin)
-                    cy.set("$base.living-status", c.livingStatus)
-                    cy.set("$base.favorite-strain", c.favoriteStrain)
-                    cy.set("$base.preferred-effects", c.preferredEffects)
-                }
-            }
-            runCatching { cy.save(custFile) }
+        val cy = if (custFile.exists()) YamlConfiguration.loadConfiguration(custFile) else YamlConfiguration()
+        for (oldCust in LEGACY_TEST_CUSTOMERS) {
+            cy.set("customers.$oldCust", null)
         }
+        for (c in BATCH1_CUSTOMER_ENTRIES) {
+            val base = "customers.${c.id}"
+            cy.set("$base.name", c.name)
+            cy.set("$base.district", c.district)
+            cy.set("$base.region-id", c.regionId)
+            cy.set("$base.life-npc-id", c.id)
+            cy.set("$base.skin", c.skin)
+            cy.set("$base.living-status", c.livingStatus)
+            cy.set("$base.max-budget", c.maxBudget)
+            cy.set("$base.favorite-strain", c.favoriteStrain)
+            cy.set("$base.allowed-strains", listOf("og_kush"))
+            cy.set("$base.preferred-effects", c.preferredEffects)
+        }
+        runCatching { cy.save(custFile) }
 
-        runCatching { flagFile.writeText("installed_v4.9.0_batch1_10citizens_3cops\n", Charsets.UTF_8) }
-        plugin.logger.info("[NorthCity Roster] Cleaned $removedLegacy legacy test file(s) & installed Batch 1 (10 Citizens + 3 Police Officers + 13 Dialogues + 13 Skins)!")
+        runCatching { flagFile.writeText("installed_v4.9.1_rustside_12citizens_3cops\n", Charsets.UTF_8) }
+        plugin.logger.info("[NorthCity Roster] Installed Region 1 (Rustside): 10 Low-Budget + 2 Mid-Budget OG Kush Citizens + 3 Police Officers + 15 Dialogues & Skins! (Removed $removedLegacy legacy files)")
     }
 
     data class BatchCustomerMeta(
@@ -154,59 +154,62 @@ object CityRosterBatch1 {
         val regionId: String,
         val skin: String,
         val livingStatus: String,
+        val maxBudget: Double,
         val favoriteStrain: String,
         val preferredEffects: List<String>
     )
 
     val BATCH1_CUSTOMER_ENTRIES: List<BatchCustomerMeta> = listOf(
-        BatchCustomerMeta("dr_nadia", "Dr. Nadia Karim", "North City Hospital", "hospital", "nc_dr_nadia.png", "UPPER", "og_kush", listOf("Calming", "Refreshing")),
-        BatchCustomerMeta("nurse_omar", "Nurse Omar Haddad", "North City Hospital", "hospital", "nc_nurse_omar.png", "MIDDLE", "sour_diesel", listOf("Energizing", "Refreshing")),
-        BatchCustomerMeta("mech_victor", "Victor Russo", "Docks Garage", "docks", "nc_mech_victor.png", "MIDDLE", "green_crack", listOf("Energizing", "Athletic")),
-        BatchCustomerMeta("chef_mateo", "Chef Mateo Cruz", "Downtown Bistro", "downtown", "nc_chef_mateo.png", "UPPER", "sour_diesel", listOf("Spicy", "Calorie-Dense")),
-        BatchCustomerMeta("barista_chloe", "Chloe Bennett", "Northtown Cafe", "northtown", "nc_barista_chloe.png", "MIDDLE", "og_kush", listOf("Calming", "Energizing")),
-        BatchCustomerMeta("banker_arthur", "Arthur Sterling", "Uptown Financial", "uptown", "nc_banker_arthur.png", "LUXURY", "granddaddy_purple", listOf("Sedating", "Thought-Provoking")),
-        BatchCustomerMeta("lawyer_sofia", "Sofia Al-Mansoor", "Downtown Chambers", "downtown", "nc_lawyer_sofia.png", "LUXURY", "granddaddy_purple", listOf("Calming", "Bright-Eyed")),
-        BatchCustomerMeta("courier_devon", "Devon Brooks", "Westville Express", "westville", "nc_courier_devon.png", "LOW", "green_crack", listOf("Athletic", "Sneaky")),
-        BatchCustomerMeta("janitor_hank", "Hank Kowalski", "Motel Strip", "motel_strip", "nc_janitor_hank.png", "LOW", "og_kush", listOf("Calming", "Foggy")),
-        BatchCustomerMeta("dj_zara", "Zara Novak", "Suburbia Lounge", "suburbia", "nc_dj_zara.png", "UPPER", "granddaddy_purple", listOf("Tropic Thunder", "Bright-Eyed"))
+        // 10 Low-Budget OG Kush Residents ($65 - $95)
+        BatchCustomerMeta("dr_nadia", "Dr. Nadia Karim", REGION_1_NAME, REGION_1_ID, "nc_dr_nadia.png", "LOW", 95.0, "og_kush", listOf("Calming", "Refreshing")),
+        BatchCustomerMeta("nurse_omar", "Nurse Omar Haddad", REGION_1_NAME, REGION_1_ID, "nc_nurse_omar.png", "LOW", 88.0, "og_kush", listOf("Calming", "Energizing")),
+        BatchCustomerMeta("mech_victor", "Victor Russo", REGION_1_NAME, REGION_1_ID, "nc_mech_victor.png", "LOW", 90.0, "og_kush", listOf("Calming", "Athletic")),
+        BatchCustomerMeta("chef_mateo", "Chef Mateo Cruz", REGION_1_NAME, REGION_1_ID, "nc_chef_mateo.png", "LOW", 92.0, "og_kush", listOf("Calming", "Calorie-Dense")),
+        BatchCustomerMeta("barista_chloe", "Chloe Bennett", REGION_1_NAME, REGION_1_ID, "nc_barista_chloe.png", "LOW", 80.0, "og_kush", listOf("Calming", "Refreshing")),
+        BatchCustomerMeta("banker_arthur", "Arthur Sterling", REGION_1_NAME, REGION_1_ID, "nc_banker_arthur.png", "LOW", 95.0, "og_kush", listOf("Calming", "Thought-Provoking")),
+        BatchCustomerMeta("lawyer_sofia", "Sofia Al-Mansoor", REGION_1_NAME, REGION_1_ID, "nc_lawyer_sofia.png", "LOW", 94.0, "og_kush", listOf("Calming", "Bright-Eyed")),
+        BatchCustomerMeta("courier_devon", "Devon Brooks", REGION_1_NAME, REGION_1_ID, "nc_courier_devon.png", "LOW", 72.0, "og_kush", listOf("Calming", "Sneaky")),
+        BatchCustomerMeta("janitor_hank", "Hank Kowalski", REGION_1_NAME, REGION_1_ID, "nc_janitor_hank.png", "LOW", 65.0, "og_kush", listOf("Calming", "Foggy")),
+        BatchCustomerMeta("dj_zara", "Zara Novak", REGION_1_NAME, REGION_1_ID, "nc_dj_zara.png", "LOW", 85.0, "og_kush", listOf("Calming", "Tropic Thunder")),
+        // 2 Slightly Higher-Budget OG Kush Buyers ($170 - $185 — Buy 2-4x Units!)
+        BatchCustomerMeta("pawn_sal", "Sal Moretti", REGION_1_NAME, REGION_1_ID, "nc_pawn_sal.png", "MIDDLE", 185.0, "og_kush", listOf("Calming", "Refreshing")),
+        BatchCustomerMeta("foreman_elena", "Elena Rostova", REGION_1_NAME, REGION_1_ID, "nc_foreman_elena.png", "MIDDLE", 170.0, "og_kush", listOf("Calming", "Energizing"))
     )
 
     // ==========================================================
-    // 13 Batch-1 NPC YAML Definitions (3 Rotating 24h Police + 10 Citizens)
+    // 15 Region-1 (Rustside) NPC Profiles: 3 Police + 12 Citizens
     // ==========================================================
     val NPC_YAMLS: LinkedHashMap<String, String> = linkedMapOf(
-        // --- 3 POLICE OFFICERS (24-HOUR SHIFT COVERAGE) ---
+        // --- 3 POLICE OFFICERS (24H RUSTSIDE PATROL) ---
         "cop_dante" to """
             id: "cop_dante"
             name: "Sgt. Dante Morales"
             role: "COP"
             job: "cop"
             skin: "nc_cop_dante.png"
-            story: "Morning shift sergeant known for sharp eyes, aviator shades, and zero tolerance for street deals."
+            story: "Morning shift sergeant patrolling Rustside main blocks and the motel strip."
             dialogue-id: "cop_dante"
             home-node: "police_hq"
-            region-id: "motel_strip"
-
+            region-id: "rustside"
             personality:
               traits: [strict, observant, disciplined]
               speech-style: "formal"
               favorite-item: "coffee"
               hated-item: "contraband"
               nocturnal: false
-
             schedule:
               - time: "06:00"
                 node: "main_street"
                 action: "PATROL"
-                activity: "morning_avenue_patrol"
+                activity: "rustside_morning_patrol"
               - time: "09:30"
                 node: "north_hospital"
                 action: "PATROL"
-                activity: "hospital_perimeter_watch"
+                activity: "clinic_watch"
               - time: "12:00"
                 node: "town_square"
                 action: "PATROL"
-                activity: "midday_plaza_check"
+                activity: "midday_block_check"
               - time: "14:00"
                 node: "police_hq"
                 action: "ENTER_HOME"
@@ -219,18 +222,16 @@ object CityRosterBatch1 {
             role: "COP"
             job: "cop"
             skin: "nc_cop_claire.png"
-            story: "Afternoon and evening patrol officer who monitors Westville, Downtown shops, and busy crossroads."
+            story: "Afternoon and evening officer keeping Rustside corners and storefronts in check."
             dialogue-id: "cop_claire"
             home-node: "police_hq"
-            region-id: "downtown"
-
+            region-id: "rustside"
             personality:
               traits: [alert, professional, fair]
               speech-style: "calm_firm"
               favorite-item: "donut"
               hated-item: "weapon"
               nocturnal: false
-
             schedule:
               - time: "06:00"
                 node: "police_hq"
@@ -239,7 +240,7 @@ object CityRosterBatch1 {
               - time: "14:00"
                 node: "town_square"
                 action: "PATROL"
-                activity: "afternoon_foot_patrol"
+                activity: "rustside_afternoon_patrol"
               - time: "17:30"
                 node: "main_street"
                 action: "PATROL"
@@ -256,18 +257,16 @@ object CityRosterBatch1 {
             role: "COP"
             job: "cop"
             skin: "nc_cop_raymond.png"
-            story: "Veteran night-shift lieutenant enforcing curfew across Downtown alleys, Docks, and late-night blocks."
+            story: "Veteran night lieutenant sweeping Rustside alleys after curfew."
             dialogue-id: "cop_raymond"
             home-node: "police_hq"
-            region-id: "docks"
-
+            region-id: "rustside"
             personality:
               traits: [tough, suspicious, night_owl]
               speech-style: "blunt"
               favorite-item: "energy_drink"
               hated-item: "contraband"
               nocturnal: true
-
             schedule:
               - time: "06:00"
                 node: "police_hq"
@@ -276,29 +275,28 @@ object CityRosterBatch1 {
               - time: "22:00"
                 node: "main_street"
                 action: "PATROL"
-                activity: "curfew_sweep"
+                activity: "rustside_curfew_sweep"
               - time: "01:30"
                 node: "sewer_north_exit"
                 action: "PATROL"
-                activity: "late_night_alley_check"
+                activity: "alley_patrol"
               - time: "04:00"
                 node: "town_square"
                 action: "PATROL"
                 activity: "predawn_rounds"
         """.trimIndent() + "\n",
 
-        // --- 10 CITIZENS / WORKERS / DOCTORS (BATCH 1 OF 50) ---
+        // --- 10 LOW-BUDGET RUSTSIDE RESIDENTS ($65-$95, OG KUSH ONLY) ---
         "dr_nadia" to """
             id: "dr_nadia"
             name: "Dr. Nadia Karim"
             role: "CITIZEN"
             job: "doctor"
             skin: "nc_dr_nadia.png"
-            story: "Chief physician at North City Hospital. Sharp, empathetic, and works 12-hour shifts."
+            story: "Underpaid community clinic doctor in Rustside trying to keep the neighborhood healthy."
             dialogue-id: "dr_nadia"
             home-node: "apt_nadia"
-            region-id: "hospital"
-
+            region-id: "rustside"
             personality:
               traits: [empathetic, cautious, overworked]
               speech-style: "calm_professional"
@@ -306,16 +304,15 @@ object CityRosterBatch1 {
               hated-item: "weapon"
               knife-attack-chance: 0.12
               nocturnal: false
-
             schedule:
               - time: "06:30"
                 node: "corner_cafe"
                 action: "WALK_TO"
-                activity: "morning_espresso"
+                activity: "morning_coffee"
               - time: "07:30"
                 node: "north_hospital"
                 action: "WALK_TO"
-                activity: "hospital_day_shift"
+                activity: "rustside_clinic_shift"
               - time: "19:30"
                 node: "apt_nadia"
                 action: "ENTER_HOME"
@@ -328,11 +325,10 @@ object CityRosterBatch1 {
             role: "CITIZEN"
             job: "doctor"
             skin: "nc_nurse_omar.png"
-            story: "ER trauma nurse covering the late afternoon and midnight hospital shift."
+            story: "Night clinic nurse in Rustside scraping by on long graveyard shifts."
             dialogue-id: "nurse_omar"
             home-node: "apt_omar"
-            region-id: "hospital"
-
+            region-id: "rustside"
             personality:
               traits: [friendly, tired, observant]
               speech-style: "casual"
@@ -340,7 +336,6 @@ object CityRosterBatch1 {
               hated-item: "weapon"
               knife-attack-chance: 0.20
               nocturnal: true
-
             schedule:
               - time: "02:30"
                 node: "apt_omar"
@@ -353,7 +348,7 @@ object CityRosterBatch1 {
               - time: "14:30"
                 node: "north_hospital"
                 action: "WALK_TO"
-                activity: "hospital_er_shift"
+                activity: "night_clinic_shift"
         """.trimIndent() + "\n",
 
         "mech_victor" to """
@@ -362,32 +357,26 @@ object CityRosterBatch1 {
             role: "CITIZEN"
             job: "technician"
             skin: "nc_mech_victor.png"
-            story: "Docks diesel mechanic who repairs cargo lifts and hears every late-night shipment rumor."
+            story: "Rustside backyard mechanic patching up old trucks on a tight budget."
             dialogue-id: "mech_victor"
             home-node: "docks_garage"
-            region-id: "docks"
-
+            region-id: "rustside"
             personality:
               traits: [gritty, loyal, streetwise]
               speech-style: "rough"
               favorite-item: "wrench"
               hated-item: "police_badge"
-              knife-attack-chance: 0.70
+              knife-attack-chance: 0.65
               nocturnal: false
-
             schedule:
               - time: "08:00"
                 node: "docks_garage"
                 action: "WALK_TO"
-                activity: "repairing_engines"
+                activity: "fixing_engines"
               - time: "15:00"
                 node: "main_street"
                 action: "WALK_TO"
-                activity: "buying_parts"
-              - time: "17:00"
-                node: "docks_garage"
-                action: "WALK_TO"
-                activity: "closing_shop"
+                activity: "scrap_parts_run"
               - time: "21:00"
                 node: "docks_garage"
                 action: "ENTER_HOME"
@@ -400,32 +389,30 @@ object CityRosterBatch1 {
             role: "CITIZEN"
             job: "citizen"
             skin: "nc_chef_mateo.png"
-            story: "Passionate head chef at Downtown Bistro who loves bold spices and late dinner crowds."
+            story: "Line cook at the Rustside corner diner flipping cheap late-night plates."
             dialogue-id: "chef_mateo"
             home-node: "downtown_bistro"
-            region-id: "downtown"
-
+            region-id: "rustside"
             personality:
-              traits: [warm, talkative, perfectionist]
+              traits: [warm, talkative, hardworking]
               speech-style: "energetic"
               favorite-item: "chili"
               hated-item: "trash"
-              knife-attack-chance: 0.45
+              knife-attack-chance: 0.40
               nocturnal: false
-
             schedule:
               - time: "09:00"
                 node: "town_square"
                 action: "WALK_TO"
-                activity: "market_ingredients"
+                activity: "buying_groceries"
               - time: "10:30"
                 node: "downtown_bistro"
                 action: "WALK_TO"
-                activity: "cooking_service"
+                activity: "diner_grill_shift"
               - time: "22:30"
                 node: "downtown_bistro"
                 action: "ENTER_HOME"
-                activity: "kitchen_closed"
+                activity: "diner_closed"
         """.trimIndent() + "\n",
 
         "barista_chloe" to """
@@ -434,11 +421,10 @@ object CityRosterBatch1 {
             role: "CITIZEN"
             job: "citizen"
             skin: "nc_barista_chloe.png"
-            story: "Cheerful barista at Corner Cafe who knows every neighborhood rumor before 9 AM."
+            story: "Part-time coffee counter clerk in Rustside working for minimum wage and tips."
             dialogue-id: "barista_chloe"
             home-node: "apt_chloe"
-            region-id: "northtown"
-
+            region-id: "rustside"
             personality:
               traits: [cheerful, gossipy, cautious]
               speech-style: "friendly"
@@ -446,16 +432,15 @@ object CityRosterBatch1 {
               hated-item: "weapon"
               knife-attack-chance: 0.10
               nocturnal: false
-
             schedule:
               - time: "06:30"
                 node: "corner_cafe"
                 action: "WALK_TO"
-                activity: "opening_cafe"
+                activity: "coffee_counter_shift"
               - time: "16:30"
                 node: "town_square"
                 action: "WALK_TO"
-                activity: "afternoon_walk"
+                activity: "walking_home"
               - time: "19:30"
                 node: "apt_chloe"
                 action: "ENTER_HOME"
@@ -468,32 +453,30 @@ object CityRosterBatch1 {
             role: "CITIZEN"
             job: "citizen"
             skin: "nc_banker_arthur.png"
-            story: "Wealthy Uptown investment advisor who values discretion, clean suits, and premium goods."
+            story: "Retired bookkeeper living on a modest pension in a small Rustside flat."
             dialogue-id: "banker_arthur"
             home-node: "uptown_villa"
-            region-id: "uptown"
-
+            region-id: "rustside"
             personality:
-              traits: [wealthy, refined, discreet]
+              traits: [frugal, quiet, discreet]
               speech-style: "formal"
-              favorite-item: "watch"
-              hated-item: "cheap_goods"
+              favorite-item: "newspaper"
+              hated-item: "overpriced_goods"
               knife-attack-chance: 0.10
               nocturnal: false
-
             schedule:
               - time: "08:30"
                 node: "main_street"
                 action: "WALK_TO"
-                activity: "bank_office_hours"
+                activity: "morning_stroll"
               - time: "13:00"
                 node: "corner_cafe"
                 action: "WALK_TO"
-                activity: "business_lunch"
+                activity: "reading_paper"
               - time: "18:30"
                 node: "uptown_villa"
                 action: "ENTER_HOME"
-                activity: "evening_estate"
+                activity: "quiet_evening"
         """.trimIndent() + "\n",
 
         "lawyer_sofia" to """
@@ -502,28 +485,26 @@ object CityRosterBatch1 {
             role: "CITIZEN"
             job: "citizen"
             skin: "nc_lawyer_sofia.png"
-            story: "Sharp defense attorney in Downtown who knows every loophole in North City's police code."
+            story: "Rookie public defender renting a cramped storefront office in Rustside."
             dialogue-id: "lawyer_sofia"
             home-node: "downtown_office"
-            region-id: "downtown"
-
+            region-id: "rustside"
             personality:
-              traits: [sharp, confident, calm]
+              traits: [sharp, ambitious, stressed]
               speech-style: "articulate"
-              favorite-item: "briefcase"
+              favorite-item: "coffee"
               hated-item: "carelessness"
               knife-attack-chance: 0.15
               nocturnal: false
-
             schedule:
               - time: "09:00"
                 node: "downtown_office"
                 action: "WALK_TO"
-                activity: "client_consultations"
+                activity: "legal_aid_cases"
               - time: "14:00"
                 node: "town_square"
                 action: "WALK_TO"
-                activity: "courthouse_errands"
+                activity: "case_walk"
               - time: "19:30"
                 node: "downtown_office"
                 action: "ENTER_HOME"
@@ -536,32 +517,30 @@ object CityRosterBatch1 {
             role: "CITIZEN"
             job: "citizen"
             skin: "nc_courier_devon.png"
-            story: "Fast-moving Westville parcel courier who knows every alley shortcut and dead-drop corner."
+            story: "Broke Rustside bike courier hustling small deliveries all afternoon."
             dialogue-id: "courier_devon"
             home-node: "westville_hub"
-            region-id: "westville"
-
+            region-id: "rustside"
             personality:
               traits: [energetic, streetwise, observant]
               speech-style: "slang"
               favorite-item: "skateboard"
               hated-item: "slow_traffic"
-              knife-attack-chance: 0.40
+              knife-attack-chance: 0.35
               nocturnal: false
-
             schedule:
               - time: "07:30"
                 node: "westville_hub"
                 action: "WALK_TO"
-                activity: "sorting_packages"
+                activity: "sorting_mail"
               - time: "11:00"
                 node: "main_street"
                 action: "WALK_TO"
-                activity: "midday_deliveries"
+                activity: "rustside_deliveries"
               - time: "16:00"
                 node: "town_square"
                 action: "WALK_TO"
-                activity: "express_dropoffs"
+                activity: "afternoon_run"
               - time: "21:00"
                 node: "westville_hub"
                 action: "ENTER_HOME"
@@ -574,32 +553,26 @@ object CityRosterBatch1 {
             role: "CITIZEN"
             job: "technician"
             skin: "nc_janitor_hank.png"
-            story: "Grumpy Motel Strip custodian who keeps the hallways running and sees every late-night guest."
+            story: "Motel custodian in Rustside who counts every single dollar before spending."
             dialogue-id: "janitor_hank"
             home-node: "motel_office"
-            region-id: "motel_strip"
-
+            region-id: "rustside"
             personality:
-              traits: [grumpy, observant, practical]
+              traits: [grumpy, frugal, observant]
               speech-style: "blunt"
               favorite-item: "keys"
               hated-item: "vandals"
-              knife-attack-chance: 0.35
+              knife-attack-chance: 0.30
               nocturnal: false
-
             schedule:
               - time: "05:30"
                 node: "motel_office"
                 action: "WALK_TO"
-                activity: "early_cleaning"
+                activity: "sweeping_hallways"
               - time: "10:30"
                 node: "corner_cafe"
                 action: "WALK_TO"
-                activity: "coffee_break"
-              - time: "12:00"
-                node: "motel_office"
-                action: "WALK_TO"
-                activity: "motel_maintenance"
+                activity: "cheap_coffee"
               - time: "17:00"
                 node: "motel_office"
                 action: "ENTER_HOME"
@@ -612,19 +585,17 @@ object CityRosterBatch1 {
             role: "CITIZEN"
             job: "citizen"
             skin: "nc_dj_zara.png"
-            story: "Nocturnal synth-house DJ from Suburbia who comes alive after sunset and knows all the night owls."
+            story: "Broke basement DJ spinning tracks at Rustside late-night hangouts."
             dialogue-id: "dj_zara"
             home-node: "suburbia_loft"
-            region-id: "suburbia"
-
+            region-id: "rustside"
             personality:
               traits: [creative, night_owl, bold]
               speech-style: "hip"
               favorite-item: "headphones"
               hated-item: "curfew"
-              knife-attack-chance: 0.30
+              knife-attack-chance: 0.25
               nocturnal: true
-
             schedule:
               - time: "04:30"
                 node: "suburbia_loft"
@@ -637,12 +608,85 @@ object CityRosterBatch1 {
               - time: "21:30"
                 node: "main_street"
                 action: "WALK_TO"
-                activity: "night_club_set"
+                activity: "basement_set"
+        """.trimIndent() + "\n",
+
+        // --- 2 HIGHER-BUDGET RUSTSIDE OG KUSH BUYERS ($170-$185) ---
+        "pawn_sal" to """
+            id: "pawn_sal"
+            name: "Sal Moretti"
+            role: "CITIZEN"
+            job: "citizen"
+            skin: "nc_pawn_sal.png"
+            story: "Owner of Rustside Pawn & Loan. Always keeps extra cash in his register and buys bigger OG Kush batches."
+            dialogue-id: "pawn_sal"
+            home-node: "main_street"
+            region-id: "rustside"
+            personality:
+              traits: [shrewd, generous_for_quality, streetwise]
+              speech-style: "confident"
+              favorite-item: "gold_watch"
+              hated-item: "low_quality"
+              knife-attack-chance: 0.55
+              nocturnal: false
+            schedule:
+              - time: "08:00"
+                node: "main_street"
+                action: "WALK_TO"
+                activity: "running_pawnshop"
+              - time: "14:00"
+                node: "corner_cafe"
+                action: "WALK_TO"
+                activity: "counting_cash_lunch"
+              - time: "16:00"
+                node: "town_square"
+                action: "WALK_TO"
+                activity: "checking_rustside_deals"
+              - time: "22:00"
+                node: "main_street"
+                action: "ENTER_HOME"
+                activity: "locking_pawnshop"
+        """.trimIndent() + "\n",
+
+        "foreman_elena" to """
+            id: "foreman_elena"
+            name: "Elena Rostova"
+            role: "CITIZEN"
+            job: "technician"
+            skin: "nc_foreman_elena.png"
+            story: "Shift foreman at the Rustside freight yard. Earns overtime pay and regularly buys 2-4x OG Kush baggies."
+            dialogue-id: "foreman_elena"
+            home-node: "town_square"
+            region-id: "rustside"
+            personality:
+              traits: [tough, fair, reliable]
+              speech-style: "direct"
+              favorite-item: "thermos"
+              hated-item: "flaky_dealers"
+              knife-attack-chance: 0.50
+              nocturnal: false
+            schedule:
+              - time: "07:00"
+                node: "town_square"
+                action: "WALK_TO"
+                activity: "crew_briefing"
+              - time: "12:00"
+                node: "main_street"
+                action: "WALK_TO"
+                activity: "freight_yard_check"
+              - time: "17:30"
+                node: "corner_cafe"
+                action: "WALK_TO"
+                activity: "after_work_coffee"
+              - time: "21:30"
+                node: "town_square"
+                action: "ENTER_HOME"
+                activity: "off_shift"
         """.trimIndent() + "\n"
     )
 
     // ==========================================================
-    // 13 Batch-1 Interactive Dialogues (Every Page Has Clean Choices + Exit!)
+    // 15 Region-1 (Rustside) Interactive Dialogues (All OG Kush Lore + Exit!)
     // ==========================================================
     val DIALOGUE_YAMLS: LinkedHashMap<String, String> = linkedMapOf(
         "cop_dante" to """
@@ -655,25 +699,25 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Morning, %player_name%. I run the early patrol down Main Street and the Motel Strip. Keep your pockets clean."
+                text: "Morning, %player_name%. I run the early patrol across Rustside. Keep your pockets clean and stay off the alleys."
                 answers:
                   1:
-                    text: "Any trouble around the Motel Strip?"
-                    goto: "motel_note"
+                    text: "Any trouble in Rustside lately?"
+                    goto: "rustside_note"
                   2:
-                    text: "Where is North City Hospital?"
-                    goto: "hospital_dir"
+                    text: "Where's the clinic around here?"
+                    goto: "clinic_dir"
                   3:
                     text: "Leave (Yes Sergeant)"
                     reply: "Move along safely. Don't make me write you up."
-              motel_note:
-                text: "Plenty of shady traffic behind the alleys lately. If I catch anyone flashing contraband or weapons in daylight, it's straight under arrest."
+              rustside_note:
+                text: "Word is someone's pushing cheap OG Kush near the motel. Catch anyone flashing contraband in daylight and it's straight under arrest."
                 answers:
                   1:
                     text: "Leave (Understood)"
                     reply: "Good. Keep out of trouble."
-              hospital_dir:
-                text: "Follow the main road east toward Northtown — Dr. Nadia Karim runs the morning clinic there. Use /map if you lose your bearings."
+              clinic_dir:
+                text: "Just down the road — Dr. Nadia runs the Rustside clinic all morning. Use /map if you need street directions."
                 answers:
                   1:
                     text: "Leave (Thanks)"
@@ -690,25 +734,25 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Good afternoon, %player_name%. North City PD has afternoon foot patrols all over Downtown and Westville."
+                text: "Good afternoon, %player_name%. Afternoon foot patrol in Rustside — keeping the storefronts and sidewalks safe."
                 answers:
                   1:
-                    text: "How strict is the evening curfew?"
+                    text: "When does night curfew start?"
                     goto: "curfew"
                   2:
-                    text: "Any tips for staying safe?"
+                    text: "Any tips for new residents?"
                     goto: "safety"
                   3:
                     text: "Leave (Have a good shift)"
                     reply: "You too, citizen. Stay on the right side of the law."
               curfew:
-                text: "Once Lt. Shaw takes over at 10 PM, anyone spotted dealing or carrying illegal gear in the open gets pursued on sight."
+                text: "Lt. Shaw takes over Rustside at 10 PM. Anyone spotted making deals or holding illegal items gets chased on sight."
                 answers:
                   1:
                     text: "Leave (Good to know)"
                     reply: "Keep it legal and we won't have any issues."
               safety:
-                text: "Watch your back around busy plazas — pickpockets have been targeting distracted locals, and even officers' belts!"
+                text: "Watch your pockets near the pawn shop and motel strip — pickpockets have been active lately."
                 answers:
                   1:
                     text: "Leave (I'll be careful)"
@@ -725,25 +769,25 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Late to be walking around North City, %player_name%. Night curfew is active — what's your business out here?"
+                text: "Late to be walking around Rustside, %player_name%. Night curfew is active — what's your business out here?"
                 answers:
                   1:
-                    text: "Just heading back to my place"
+                    text: "Just heading back to my motel room"
                     goto: "heading_home"
                   2:
-                    text: "Heard the Docks get rough at night"
-                    goto: "docks_warn"
+                    text: "Are the alleys quiet tonight?"
+                    goto: "alley_warn"
                   3:
                     text: "Leave (Moving along)"
                     reply: "Keep your hands visible where I can see them."
               heading_home:
-                text: "Smart move. Keep off the back alleys and don't let me catch you running away from a patrol unit."
+                text: "Smart move. Stay on the lit main road and don't run if a patrol calls out to you."
                 answers:
                   1:
                     text: "Leave (Goodnight Lieutenant)"
                     reply: "Move along."
-              docks_warn:
-                text: "Smugglers love the Docks after midnight. We've got units ready to converge if anyone starts trouble down by the warehouses."
+              alley_warn:
+                text: "Never quiet in Rustside after midnight. We've got units ready to converge if anyone starts dealing back there."
                 answers:
                   1:
                     text: "Leave (I'll steer clear)"
@@ -760,29 +804,29 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Hello %player_name%. Another twelve-hour shift at North City Hospital — if you ever get bruised up out there, don't ignore it."
+                text: "Hello %player_name%. Long shift at the Rustside free clinic — budget's tight, but we help everyone we can."
                 answers:
                   1:
-                    text: "How's the hospital holding up?"
-                    goto: "hospital_talk"
+                    text: "How's life in Rustside?"
+                    goto: "life"
                   2:
-                    text: "What helps you unwind after shifts?"
+                    text: "What helps you unwind after work?"
                     goto: "unwind"
                   3:
                     text: "Leave (Take care Doctor)"
                     reply: "Stay healthy, %player_name%."
-              hospital_talk:
-                text: "Busy from 7 AM till sunset. Nurse Omar takes over the ER at night so I can finally catch some sleep."
+              life:
+                text: "Folks here don't have much money, so everyone watches every dollar. If you're looking for bigger spenders, check Sal at the pawn shop."
                 answers:
                   1:
-                    text: "Leave (Good luck today)"
-                    reply: "Thank you — I'll need another coffee first!"
+                    text: "Leave (Good tip)"
+                    reply: "Take care of yourself!"
               unwind:
-                text: "Honestly? Something calming and refreshing like clean OG Kush helps take the edge off long shifts. Keep it between us."
+                text: "Just a simple, affordable baggie of calming OG Kush after a 12-hour shift. Nothing pricey — I can't afford fancy strains."
                 answers:
                   1:
-                    text: "Leave (My lips are sealed)"
-                    reply: "I appreciate discretion."
+                    text: "Leave (Noted)"
+                    reply: "Appreciate the discretion."
         """.trimIndent() + "\n",
 
         "nurse_omar" to """
@@ -795,28 +839,28 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Yo %player_name%! Just running on caffeine and adrenaline for the night ER shift. Everything alright?"
+                text: "Yo %player_name%! Night clinic shift in Rustside never slows down. Everything good with you?"
                 answers:
                   1:
-                    text: "See many crazy night injuries?"
-                    goto: "er_stories"
+                    text: "Tough working nights here?"
+                    goto: "nights"
                   2:
-                    text: "How do you stay awake till 2 AM?"
-                    goto: "stay_awake"
+                    text: "What do you usually buy?"
+                    goto: "prefs"
                   3:
                     text: "Leave (Keep up the good work)"
                     reply: "Always! Try not to end up on my stretcher."
-              er_stories:
-                text: "Mostly skateboard wipeouts and folks picking fights with the wrong citizens in Downtown alleys."
+              nights:
+                text: "Paycheck's small, rent's overdue, and Lt. Shaw patrols right outside our door after 10 PM."
                 answers:
                   1:
-                    text: "Leave (I'll watch my step)"
-                    reply: "Smart call, friend."
-              stay_awake:
-                text: "Gas-Mart energy drinks... and if someone happens to carry energizing Sour Diesel, I'm definitely listening."
+                    text: "Leave (Hang in there)"
+                    reply: "Will do, friend."
+              prefs:
+                text: "Only basic OG Kush — keeps me calm without draining my tiny paycheck. Bring a free sample if you're growing!"
                 answers:
                   1:
-                    text: "Leave (Got it, see you around)"
+                    text: "Leave (Got it)"
                     reply: "Catch you on my break!"
         """.trimIndent() + "\n",
 
@@ -830,29 +874,29 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Watch the grease, %player_name%. Been wrenching on Docks cargo lifts since sunrise. Need something?"
+                text: "Watch the oil stains, %player_name%. Been fixing rusted-out Rustside trucks since sunrise. Need something?"
                 answers:
                   1:
-                    text: "Hear anything interesting at the Docks?"
-                    goto: "docks_rumor"
+                    text: "Who's got cash around Rustside?"
+                    goto: "rumor"
                   2:
-                    text: "What keeps you going on long repairs?"
+                    text: "What do you smoke after work?"
                     goto: "prefs"
                   3:
                     text: "Leave (Back to work)"
-                    reply: "Yeah, these pistons won't fix themselves."
-              docks_rumor:
-                text: "Warehouses down here are prime real estate if you're scaling up operations. Just watch out for Lt. Shaw after 10 PM."
+                    reply: "Yeah, these rusted bolts won't loosen themselves."
+              rumor:
+                text: "Most of us are flat broke, except Elena Rostova from the freight yard and Sal over at the pawn shop — those two actually buy in bulk."
                 answers:
                   1:
-                    text: "Leave (Thanks for the heads up)"
-                    reply: "No problem. Keep your head down."
+                    text: "Leave (Thanks Victor)"
+                    reply: "Keep your head down."
               prefs:
-                text: "Anything athletic and energizing — Green Crack hits right when I've got twelve hours of steel work ahead."
+                text: "Just plain OG Kush, cheap and steady. Don't try charging me uptown prices or I'll tell you to get lost."
                 answers:
                   1:
-                    text: "Leave (I'll remember that)"
-                    reply: "You know where to find my garage."
+                    text: "Leave (Fair enough)"
+                    reply: "You know where my garage is."
         """.trimIndent() + "\n",
 
         "chef_mateo" to """
@@ -865,29 +909,29 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Bienvenidos, %player_name%! Fresh herbs, hot pans, and the best bistro aroma in Downtown. Hungry?"
+                text: "Hola %player_name%! Rustside Diner — cheapest hot meal on the block. Everything good?"
                 answers:
                   1:
-                    text: "What's the secret to your dishes?"
-                    goto: "secret"
+                    text: "Business busy at the diner?"
+                    goto: "diner"
                   2:
-                    text: "Who dines around Downtown?"
-                    goto: "crowd"
+                    text: "What do you like after closing?"
+                    goto: "prefs"
                   3:
-                    text: "Leave (Smells amazing Chef)"
-                    reply: "Come back anytime my kitchen lights are on!"
-              secret:
-                text: "Bold flavor! I love spicy, calorie-dense mixes — even outside the kitchen, a punchy Sour Diesel blend inspires my menu."
+                    text: "Leave (Smells great Chef)"
+                    reply: "Come back anytime the grill's hot!"
+              diner:
+                text: "Whole neighborhood eats here — Hank, Chloe, Devon, even Elena grabs lunch with her crew."
                 answers:
                   1:
-                    text: "Leave (Great taste Chef)"
-                    reply: "Haha, quality recognizes quality!"
-              crowd:
-                text: "Lawyers like Sofia, bankers from Uptown... big spenders with deep pockets if you offer top-grade goods."
+                    text: "Leave (Nice spot)"
+                    reply: "Keep hustling, amigo!"
+              prefs:
+                text: "A fair-priced baggie of OG Kush after I scrub the grill. Keep it affordable and I'll be a loyal regular."
                 answers:
                   1:
-                    text: "Leave (Good to know)"
-                    reply: "Keep cooking up success, friend!"
+                    text: "Leave (Deal!)"
+                    reply: "Hit me up on the phone app!"
         """.trimIndent() + "\n",
 
         "barista_chloe" to """
@@ -900,64 +944,64 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Hey %player_name%! Welcome to Northtown — nothing beats a fresh morning roast before the city wakes up."
+                text: "Hey %player_name%! Grabbing a quick Rustside coffee? Tips have been super slow today."
                 answers:
                   1:
-                    text: "Who stops by the cafe early?"
-                    goto: "regulars"
+                    text: "Hear any neighborhood news?"
+                    goto: "news"
                   2:
-                    text: "Any favorite chill-out blend?"
-                    goto: "chill"
+                    text: "Do you buy OG Kush?"
+                    goto: "prefs"
                   3:
-                    text: "Leave (See you later Chloe)"
-                    reply: "Have an awesome day!"
-              regulars:
-                text: "Dr. Nadia grabs espresso at 6:30 sharp, Hank drops in from the Motel around 10:30, and Arthur comes for lunch!"
+                    text: "Leave (See you Chloe)"
+                    reply: "Have a great day!"
+              news:
+                text: "Everyone in Rustside sticks to OG Kush because nobody can afford the expensive stuff yet. Sal Moretti buys more than anyone else here!"
                 answers:
                   1:
-                    text: "Leave (You know everyone!)"
-                    reply: "Perks of pouring half the city's coffee!"
-              chill:
-                text: "Something calming and lightly energizing — classic OG Kush hits the sweet spot after closing the espresso bar."
+                    text: "Leave (Good to know!)"
+                    reply: "Always happy to chat!"
+              prefs:
+                text: "Yep! Calming or refreshing OG Kush — usually just 1 baggie at a time since my budget is pretty small."
                 answers:
                   1:
-                    text: "Leave (Noted!)"
-                    reply: "Text me on the phone app anytime!"
+                    text: "Leave (I'll bring a sample)"
+                    reply: "Awesome, see you around!"
         """.trimIndent() + "\n",
 
         "banker_arthur" to """
             speaker: "Arthur Sterling"
             show-portrait: true
-            name-color: "#FACC15"
+            name-color: "#94A3B8"
             freeze-mode: "POSITION"
             max-range: 4.5
             typing-ticks: 1
             start-page: "start"
             pages:
               start:
-                text: "Good day, %player_name%. Time is capital in Uptown — do we have business to discuss?"
+                text: "Good day, %player_name%. Living quietly on my pension here in Rustside — prices keep climbing everywhere."
                 answers:
                   1:
-                    text: "Any advice on managing big cash?"
-                    goto: "finance"
+                    text: "Any money advice for starting out?"
+                    goto: "advice"
                   2:
-                    text: "What kind of quality do you buy?"
-                    goto: "luxury_taste"
+                    text: "What are you looking to buy?"
+                    goto: "prefs"
                   3:
-                    text: "Leave (Excuse me, sir)"
-                    reply: "Good day."
-              finance:
-                text: "ATMs cap weekly deposits strictly. Smart operators invest in front businesses like the Laundromat or Car Wash via their Bank App."
+                    text: "Leave (Good day sir)"
+                    reply: "Take care, young friend."
+              advice:
+                text: "Don't get greedy on prices with Rustside folks — our wallets are thin. Save up your cash, deposit at ATMs, and work toward better districts."
                 answers:
                   1:
-                    text: "Leave (Valuable advice)"
+                    text: "Leave (Smart advice)"
                     reply: "Use it wisely."
-              luxury_taste:
-                text: "I only pay top dollar for refined, sedating Granddaddy Purple — heavenly quality or nothing at all."
+              prefs:
+                text: "Only mild, calming OG Kush within my modest budget. Keep the price reasonable and we'll get along nicely."
                 answers:
                   1:
-                    text: "Leave (I'll bring the finest)"
-                    reply: "My budget rewards excellence."
+                    text: "Leave (Understood)"
+                    reply: "Good day."
         """.trimIndent() + "\n",
 
         "lawyer_sofia" to """
@@ -970,29 +1014,29 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Hello %player_name%. Sofia Al-Mansoor, defense counsel. Hopefully you're here socially and not needing bail."
+                text: "Hello %player_name%. Sofia Al-Mansoor, Rustside legal aid. Hopefully you aren't in trouble with Sgt. Morales."
                 answers:
                   1:
-                    text: "How do I stay clear of North City PD?"
-                    goto: "legal_tip"
+                    text: "How do I avoid getting busted here?"
+                    goto: "tip"
                   2:
-                    text: "What helps you focus on long cases?"
-                    goto: "focus"
+                    text: "What helps after long cases?"
+                    goto: "prefs"
                   3:
-                    text: "Leave (Just saying hello)"
-                    reply: "Keep my name handy if things ever get complicated."
-              legal_tip:
-                text: "Never hold packaged product or weapons in plain sight of an officer, and break line of sight before ducking into a property."
+                    text: "Leave (Just saying hi)"
+                    reply: "Stay out of handcuffs!"
+              tip:
+                text: "Never hold baggies in front of Rustside patrols, and break line of sight before slipping into your motel room."
                 answers:
                   1:
-                    text: "Leave (Noted, counselor)"
-                    reply: "Smart clients stay free clients."
-              focus:
-                text: "Calming, bright-eyed Granddaddy Purple keeps my head crystal clear during late-night briefs. I pay generously for top tier."
+                    text: "Leave (Thanks Sofia)"
+                    reply: "Smart folks stay free."
+              prefs:
+                text: "Public defender pay barely covers rent, so I stick to budget-friendly OG Kush. Bring a sample whenever you harvest!"
                 answers:
                   1:
-                    text: "Leave (I'll keep you stocked)"
-                    reply: "Looking forward to doing business."
+                    text: "Leave (Will do)"
+                    reply: "Talk soon."
         """.trimIndent() + "\n",
 
         "courier_devon" to """
@@ -1005,29 +1049,29 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Yo %player_name%! Gotta keep moving — Westville deliveries never stop. Need the word on the street?"
+                text: "Yo %player_name%! Running parcels across Rustside all day for pocket change. What's up?"
                 answers:
                   1:
-                    text: "Fastest way to get around North City?"
-                    goto: "speed_tip"
+                    text: "Know any shortcuts in Rustside?"
+                    goto: "shortcuts"
                   2:
-                    text: "What's your go-to product?"
-                    goto: "devon_taste"
+                    text: "Looking for OG Kush?"
+                    goto: "prefs"
                   3:
                     text: "Leave (Catch you later)"
-                    reply: "Peace! Watch the corners!"
-              speed_tip:
-                text: "Grab a cruiser skateboard from Shred Shack and use your /map GPS — it routes right around walls and straight down the paved roads!"
+                    reply: "Peace! Watch out for patrols!"
+              shortcuts:
+                text: "Use your /map GPS — it traces the paved roads right around walls and fences so you never get stuck."
                 answers:
                   1:
-                    text: "Leave (Awesome tip)"
-                    reply: "See you flying down Main Street!"
-              devon_taste:
-                text: "Athletic or sneaky Green Crack! Keeps my legs light when I'm sprinting deliveries all afternoon."
+                    text: "Leave (Nice tip)"
+                    reply: "See you out there!"
+              prefs:
+                text: "For sure, man! Just cheap OG Kush — I'm broke till payday so don't tax me too hard!"
                 answers:
                   1:
-                    text: "Leave (Got you covered)"
-                    reply: "Hit me up whenever you got a sample!"
+                    text: "Leave (Got you)"
+                    reply: "Hit me up with a sample!"
         """.trimIndent() + "\n",
 
         "janitor_hank" to """
@@ -1040,29 +1084,29 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Hmph... don't track mud into the Motel Strip hallway, %player_name%. What do you want?"
+                text: "Hmph... wipe your boots before walking into the Rustside motel, %player_name%. What do you want?"
                 answers:
                   1:
-                    text: "Is the Motel safe for storage?"
-                    goto: "motel_safe"
+                    text: "Are the motel rooms private?"
+                    goto: "motel"
                   2:
-                    text: "Ever relax after work?"
-                    goto: "hank_relax"
+                    text: "Ever buy anything after work?"
+                    goto: "prefs"
                   3:
-                    text: "Leave (Sorry to bother you)"
-                    reply: "Yeah, yeah. Keep the noise down at night."
-              motel_safe:
-                text: "Every tenant gets their own private locked room. Best starter spot in town to set up your first grow pots."
+                    text: "Leave (Sorry Hank)"
+                    reply: "Yeah, yeah. Keep the noise down."
+              motel:
+                text: "Every room's locked tight to its owner. Cheap place to get your first couple of pots going."
                 answers:
                   1:
                     text: "Leave (Thanks Hank)"
-                    reply: "Just don't flood the floor with sprinklers!"
-              hank_relax:
-                text: "A simple calming or foggy OG Kush baggie after 5 PM does wonders for my aching back. Nothing fancy."
+                    reply: "Just don't leave a mess!"
+              prefs:
+                text: "One cheap baggie of OG Kush when my back hurts. My budget's tightest on the block — don't push your luck."
                 answers:
                   1:
-                    text: "Leave (I'll bring some by)"
-                    reply: "Keep the price fair and we're good."
+                    text: "Leave (Fair deal)"
+                    reply: "Keep it cheap and we're good."
         """.trimIndent() + "\n",
 
         "dj_zara" to """
@@ -1075,29 +1119,100 @@ object CityRosterBatch1 {
             start-page: "start"
             pages:
               start:
-                text: "Hey %player_name%! City finally wakes up once the sun drops. Ready for the night scene?"
+                text: "Hey %player_name%! Rustside feels dead till sundown — that's when the basement speakers turn on."
                 answers:
                   1:
-                    text: "Why do you prefer the night shift?"
-                    goto: "night_vibe"
+                    text: "Any night dealing tips?"
+                    goto: "night"
                   2:
-                    text: "What's your favorite party mix?"
-                    goto: "party_mix"
+                    text: "What's your go-to strain?"
+                    goto: "prefs"
                   3:
-                    text: "Leave (Enjoy the set Zara)"
+                    text: "Leave (Enjoy the set)"
                     reply: "Keep the bass loud and the cops far!"
-              night_vibe:
-                text: "Neon lights, cooler air, and night-curfew street deals pay an extra bonus if you dodge Lt. Shaw's patrols."
+              night:
+                text: "Night deals pay a little extra, just dodge Lt. Shaw's flashlight down Main Street."
                 answers:
                   1:
-                    text: "Leave (Good to know)"
-                    reply: "See you under the streetlights!"
-              party_mix:
-                text: "Granddaddy Purple mixed with Tropic Thunder or Bright-Eyed effects — makes the whole set glow!"
+                    text: "Leave (Got it)"
+                    reply: "See you after dark!"
+              prefs:
+                text: "Clean OG Kush — bonus points if you mix a fun effect into it, just keep it affordable for a starving DJ!"
                 answers:
                   1:
-                    text: "Leave (I'll cook up a batch)"
-                    reply: "Hit my phone when it's ready!"
+                    text: "Leave (I'll hook you up)"
+                    reply: "Text my phone when it's ready!"
+        """.trimIndent() + "\n",
+
+        // --- 2 NEW HIGHER-BUDGET RUSTSIDE BUYERS ($170-$185) ---
+        "pawn_sal" to """
+            speaker: "Sal Moretti"
+            show-portrait: true
+            name-color: "#FACC15"
+            freeze-mode: "POSITION"
+            max-range: 4.5
+            typing-ticks: 1
+            start-page: "start"
+            pages:
+              start:
+                text: "Hey kid, Sal Moretti — I run Rustside Pawn & Loan. Unlike half this neighborhood, I actually keep cash in my register."
+                answers:
+                  1:
+                    text: "So you buy larger amounts?"
+                    goto: "bulk"
+                  2:
+                    text: "What exactly are you looking for?"
+                    goto: "prefs"
+                  3:
+                    text: "Leave (Catch you later Sal)"
+                    reply: "Door's open till 10 PM. Bring quality."
+              bulk:
+                text: "You bet. Most Rustside locals only scrape up enough for one baggie — I'll gladly take 2 to 4 at a time if the OG Kush is solid."
+                answers:
+                  1:
+                    text: "Leave (I'll keep you stocked)"
+                    reply: "Now you're talking business!"
+              prefs:
+                text: "Straight OG Kush — calming or refreshing mixes are even better. Bring me a free sample first so I can test your batch."
+                answers:
+                  1:
+                    text: "Leave (Sample coming right up)"
+                    reply: "Don't disappoint me, %player_name%."
+        """.trimIndent() + "\n",
+
+        "foreman_elena" to """
+            speaker: "Elena Rostova"
+            show-portrait: true
+            name-color: "#FACC15"
+            freeze-mode: "POSITION"
+            max-range: 4.5
+            typing-ticks: 1
+            start-page: "start"
+            pages:
+              start:
+                text: "Hey %player_name%. Elena Rostova — I run the freight yard crew here in Rustside. Long hours, solid overtime pay."
+                answers:
+                  1:
+                    text: "Do you buy for your whole shift?"
+                    goto: "crew"
+                  2:
+                    text: "What kind of product do you want?"
+                    goto: "prefs"
+                  3:
+                    text: "Leave (Stay safe on site)"
+                    reply: "Always. Hard hats on, eyes open."
+              crew:
+                text: "Yeah, I pick up bigger orders than most folks in Rustside — usually 2 to 4 baggies of OG Kush so I'm set for the week."
+                answers:
+                  1:
+                    text: "Leave (I'm your supplier)"
+                    reply: "Prove your quality with a sample and you've got a regular."
+              prefs:
+                text: "Good OG Kush, especially calming or energizing mixes. Keep the price fair and I'll pay better than anyone else on this block except maybe Sal."
+                answers:
+                  1:
+                    text: "Leave (Sounds like a plan)"
+                    reply: "See you at the meetup spot!"
         """.trimIndent() + "\n"
     )
 }

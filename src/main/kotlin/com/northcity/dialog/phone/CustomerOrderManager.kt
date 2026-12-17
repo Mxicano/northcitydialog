@@ -483,6 +483,9 @@ object CustomerOrderManager : Listener {
         mixed: Boolean,
         sampleEffects: List<String>
     ): Int {
+        if (cust.allowedStrains.isNotEmpty() && strain !in cust.allowedStrains) {
+            return 8 // Region 1 poor residents only want OG Kush — other strains are out of their niche/price range!
+        }
         var chance = 35
         if (strain == cust.favoriteStrain) chance += 25
         val effectMatches = sampleEffects.count { eff -> cust.preferredEffects.any { it.equals(eff, ignoreCase = true) } }
@@ -603,16 +606,22 @@ object CustomerOrderManager : Listener {
                 val roll = rng.nextInt(100)
                 if (roll < holder.successChance) {
                     unlockCustomer(player.uniqueId, holder.customer.id)
+                    val newTrust = NpcLifeManager.addTrust(player.uniqueId, holder.customer.id, 10)
                     playSound(player, "minecraft:entity.player.levelup", 1.4f)
                     val pLoc = npcEnt?.eyeLocation?.add(0.0, 0.2, 0.0) ?: targetLoc.clone().add(0.0, 1.85, 0.0)
                     pLoc.world?.spawnParticle(Particle.HAPPY_VILLAGER, pLoc, 14, 0.3, 0.25, 0.3)
+
+                    // Downstream Mind-Map NPCs unlock SILENTLY — no alert telling who opened!
+                    // Player discovers who is next to sample inside the Contacts app.
                     PhoneNotificationManager.pushNotification(
                         playerUuid = player.uniqueId,
                         kind = NotificationKind.INFO,
                         sender = holder.customer.name,
                         title = "Customer Unlocked!",
-                        body = "Loved that ${holder.sampleStrain.displayName} sample! Hit me up anytime — I'll send orders to your phone, or assign me to one of your dealers."
+                        body = "Loved that ${holder.sampleStrain.displayName} sample! Hit me up anytime — I'll send orders to your phone, or assign me to a dealer.",
+                        contactIdOverride = "customer:${holder.customer.id}"
                     )
+                    // Referrals for Dealers & Suppliers trigger in-person after handing over orders/deals!
                 } else {
                     sampleCooldowns["${player.uniqueId}:${holder.customer.id}"] = System.currentTimeMillis() + 30_000L
                     playSound(player, "minecraft:entity.villager.no", 0.95f)
@@ -713,8 +722,45 @@ object CustomerOrderManager : Listener {
             return true
         }
 
-        // 2. Customer is LOCKED -> Free Sample Dialog!
+        // 2. Customer is LOCKED -> Check Mind-Map Connection Prerequisites FIRST!
         if (!isCustomerUnlocked(uuid, cust.id)) {
+            if (!NpcNetworkManager.canOfferSample(uuid, cust.id)) {
+                val reqs = NpcNetworkManager.getMissingIntroducers(uuid, cust.id)
+                val names = reqs.joinToString(" or ") { it.name }.ifBlank { "someone around ${cust.district}" }
+                val lockedSession = DialogSession(
+                    player = player,
+                    theme = theme,
+                    rawSpeakerName = cust.name,
+                    rawText = "Hold on — I don't take samples from total strangers. Get in good with $names first so they can vouch for you, then come talk to me.",
+                    rawOptions = listOf(
+                        "Ask Who Knows You",
+                        "Leave (Nevermind)"
+                    ),
+                    origin = player.location.clone(),
+                    onSelectOption = { idx ->
+                        if (idx == 0) {
+                            NpcVoiceManager.speak(player, voiceType, cust.name, npcLocation)
+                            val hintDialog = DialogSession(
+                                player = player,
+                                theme = theme,
+                                rawSpeakerName = cust.name,
+                                rawText = "Give a Free Sample to $names first. Once they trust your product, they'll introduce us! Check your Phone's Contacts app to see who's next in your network.",
+                                rawOptions = listOf("Leave (Got it)"),
+                                origin = player.location.clone(),
+                                onSelectOption = {},
+                                onAdvance = {},
+                                onCancel = {}
+                            )
+                            DialogManager.start(hintDialog)
+                        }
+                    },
+                    onAdvance = {},
+                    onCancel = {}
+                )
+                DialogManager.start(lockedSession)
+                return true
+            }
+
             val greeting = "Hey, I don't think I know you yet... Word around ${cust.district} is you've got new product. Got a free sample so I can test the quality?"
             val session = DialogSession(
                 player = player,
@@ -840,7 +886,6 @@ object CustomerOrderManager : Listener {
         NpcVoiceManager.speak(player, voiceType, ord.customerName, handoffLoc)
 
         ord.state = OrderState.COMPLETED
-        finishOrderAndWalkBack(ord)
         saveOrders()
         PhoneNotificationManager.removeByRef(uuid, ord.orderId)
 
@@ -856,6 +901,20 @@ object CustomerOrderManager : Listener {
         handoffLoc.world?.spawnParticle(Particle.HAPPY_VILLAGER, handoffLoc.clone().add(0.0, 1.7, 0.0), 14, 0.35, 0.3, 0.35)
         val cashStr = MoneyHook.formatCurrency(finalPay, DialogConfig.moneyHud.currencySymbol, false)
         com.northcity.dialog.progression.RankManager.addXp(player, 40, "Scheduled Order")
+        NpcLifeManager.addTrust(player.uniqueId, ord.customerId, 12)
+        NpcNetworkManager.recordCompletedDeal(player.uniqueId)
+
+        val referralStarted = NpcNetworkManager.checkAndTriggerInPersonReferral(
+            player = player,
+            speakerNpcId = ord.customerId,
+            speakerName = ord.customerName,
+            npcLocation = handoffLoc
+        ) {
+            finishOrderAndWalkBack(ord)
+        }
+        if (!referralStarted) {
+            finishOrderAndWalkBack(ord)
+        }
         player.sendMessage(
             Component.text("[Order Completed] ", GREEN, TextDecoration.BOLD)
                 .append(Component.text("Delivered ${ord.quantity}x ${ord.productName} to ${ord.customerName} for ", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
@@ -880,7 +939,13 @@ object CustomerOrderManager : Listener {
             if (candidates.isEmpty()) continue
 
             val cust = candidates[rng.nextInt(candidates.size)]
-            val chosenProduct = listed[rng.nextInt(listed.size)]
+            val eligibleProducts = if (cust.allowedStrains.isNotEmpty()) {
+                listed.filter { it.baseStrain in cust.allowedStrains }
+            } else {
+                listed
+            }
+            if (eligibleProducts.isEmpty()) continue
+            val chosenProduct = eligibleProducts[rng.nextInt(eligibleProducts.size)]
             createOrderForCustomer(player, cust, chosenProduct)
         }
     }
@@ -904,13 +969,14 @@ object CustomerOrderManager : Listener {
             mixed = prod.isCustomMix
         )
         // Quantity is chosen up front by the NPC so the base offer fits comfortably under their maxBudget (leaving room to negotiate!)
-        val maxAffordableQty = ((custMaxBudget * 0.80) / unitBase.coerceAtLeast(15.0)).toInt().coerceIn(1, if (isJar) 2 else 5)
-        val qty = if (maxAffordableQty <= 1) 1 else 1 + rng.nextInt(maxAffordableQty)
+        val maxAffordableQty = ((custMaxBudget * 0.85) / unitBase.coerceAtLeast(15.0)).toInt().coerceIn(1, if (isJar) 2 else 5)
+        val minQty = if (!isJar && custMaxBudget >= 150.0 && maxAffordableQty >= 2) 2 else 1
+        val qty = if (maxAffordableQty <= minQty) minQty else minQty + rng.nextInt(maxAffordableQty - minQty + 1)
         val rawOffer = kotlin.math.round(unitBase * qty * (0.98 + rng.nextDouble() * 0.12))
         val offerCash = rawOffer.coerceIn((status.minBudget * 0.65).coerceAtLeast(25.0), kotlin.math.round(custMaxBudget * 0.82))
 
         val orderId = "ord_" + UUID.randomUUID().toString().substring(0, 6)
-        val day = player.world.fullTime / 24_000L
+        val day = PlayerTimeManager.getDay(player.uniqueId)
         val ord = CustomerOrder(
             orderId = orderId,
             playerUuid = player.uniqueId,
@@ -973,7 +1039,7 @@ object CustomerOrderManager : Listener {
         val cust = getCustomer(ord.customerId)
         val regId = cust?.effectiveRegionId()?.ifBlank { "city" } ?: "city"
         val startLoc = cust?.let { getCustomerOriginLocation(it, player.world.name) }
-        val targetTick = getOrInitTargetTick(player.world.time, ord)
+        val targetTick = getOrInitTargetTick(PlayerTimeManager.getTickOfDay(player.uniqueId), ord)
         val targetStr = DayPeriod.formatClock12(targetTick)
         if (startLoc == null) {
             return "Time: $targetStr | Region: $regId"
@@ -986,7 +1052,7 @@ object CustomerOrderManager : Listener {
         val dist = WaypointGraph.totalDistance(path, startFrom = startLoc)
         val speedBpt = DialogConfig.phone.meetupWalkSpeedBpt.coerceIn(0.08, 0.45)
         val travelTicks = ((dist / speedBpt) * 1.15).toLong().coerceAtLeast(40L) + 100L
-        val depTick = (targetTick - travelTicks).coerceAtLeast(DayPeriod.normalizeTick(player.world.time))
+        val depTick = (targetTick - travelTicks).coerceAtLeast(PlayerTimeManager.getTickOfDay(player.uniqueId))
         val depStr = DayPeriod.formatClock12(depTick)
         return "Time: $targetStr | ~${dist.toInt()}m walk (Leaves @$depStr)"
     }
@@ -1002,7 +1068,7 @@ object CustomerOrderManager : Listener {
         val prod = ProductCatalogManager.getListedProducts(player.uniqueId).firstOrNull()
             ?: ProductCatalogManager.getProducts(player.uniqueId).first()
         val ord = createOrderForCustomer(player, cust, prod)
-        val curNorm = DayPeriod.normalizeTick(player.world.time)
+        val curNorm = PlayerTimeManager.getTickOfDay(player.uniqueId)
         val curPeriod = DayPeriod.current(curNorm)
         ord.targetMeetupTick = (curNorm + 400L).coerceAtMost(curPeriod.endTick - 40L).coerceAtLeast(curNorm + 20L)
         scheduleOrderMeetup(player, ord.orderId, curPeriod)
@@ -1012,7 +1078,7 @@ object CustomerOrderManager : Listener {
     fun adjustOrderTargetHour(player: Player, orderId: String, deltaHours: Int): Boolean {
         val ord = orders[orderId] ?: return false
         if (ord.state != OrderState.PENDING_SCHEDULE) return false
-        val cur = DayPeriod.normalizeTick(player.world.time)
+        val cur = PlayerTimeManager.getTickOfDay(player.uniqueId)
         val baseTick = getOrInitTargetTick(cur, ord)
         val proposed = (baseTick + deltaHours * 1000L).coerceIn(0L, 23_000L)
         // Cannot pick a past hour today!
@@ -1055,7 +1121,7 @@ object CustomerOrderManager : Listener {
         val ord = orders[orderId] ?: return false
         if (ord.playerUuid != player.uniqueId || ord.state != OrderState.PENDING_SCHEDULE) return false
 
-        val worldTime = player.world.time
+        val worldTime = PlayerTimeManager.getTickOfDay(player.uniqueId)
         if (!DayPeriod.canScheduleToday(worldTime, period)) {
             player.sendMessage(
                 Component.text("[Phone] ", RED, TextDecoration.BOLD)
@@ -1180,10 +1246,39 @@ object CustomerOrderManager : Listener {
         return true
     }
 
+    private fun privateKeyFor(ord: CustomerOrder): String =
+        "nc_priv_${ord.playerUuid.toString().take(6)}_${ord.orderId.lowercase()}"
+
+    private fun globalKeysForCustomer(customerId: String): List<String> {
+        val out = mutableListOf<String>()
+        val cust = getCustomer(customerId)
+        cust?.lifeNpcId?.takeIf { it.isNotBlank() }?.let { out.add("nc_life_${it.lowercase()}") }
+        out.add("nc_life_${customerId.lowercase()}")
+        for (sc in spawnedCustomers.values) {
+            if (sc.customerId.equals(customerId, ignoreCase = true)) {
+                out.add(sc.fancyKey)
+            }
+        }
+        return out.distinct()
+    }
+
+    private fun hideGlobalCustomerForPlayer(player: Player, customerId: String) {
+        for (gKey in globalKeysForCustomer(customerId)) {
+            FancyNpcsHook.hideNpcForPlayer(gKey, player)
+        }
+    }
+
+    private fun restoreGlobalCustomerForPlayer(playerUuid: UUID, customerId: String) {
+        val p = Bukkit.getPlayer(playerUuid) ?: return
+        if (!p.isOnline) return
+        for (gKey in globalKeysForCustomer(customerId)) {
+            FancyNpcsHook.showNpcForPlayer(gKey, p)
+        }
+    }
+
     private fun beginOrderWalk(player: Player?, ord: CustomerOrder) {
         val destLoc = ord.meetupLocation() ?: return
         val cust = getCustomer(ord.customerId)
-        val lifeId = cust?.lifeNpcId
         ord.walkPhase = MeetupWalkPhase.WALKING_TO_MEETUP
         ord.walkStartedMs = System.currentTimeMillis()
         saveOrders()
@@ -1200,23 +1295,22 @@ object CustomerOrderManager : Listener {
             )
         }
 
-        // Case A: Real Scheduled NPC (e.g., Dr. Lena from Hospital) -> HIJACK real body, ZERO clones!
-        if (!lifeId.isNullOrBlank()) {
-            NpcLifeManager.startMeetupWalk(lifeId, ord.orderId, destLoc, ord.meetupLabel)
-            return
+        if (player != null && player.isOnline) {
+            hideGlobalCustomerForPlayer(player, ord.customerId)
         }
 
-        // Case B: Stationary spawned customer NPC or order-only walker -> walk FancyNpc block-by-block!
-        val startLoc = ord.originLocation() ?: cust?.let { getCustomerOriginLocation(it, destLoc.world.name) } ?: destLoc
+        val startLoc = cust?.let { getCustomerOriginLocation(it, destLoc.world.name) } ?: ord.originLocation() ?: destLoc
         val path = WaypointGraph.findPathBetweenLocations(startLoc, destLoc).toMutableList()
         ord.totalPathLength = WaypointGraph.totalDistance(path, startFrom = startLoc).coerceAtLeast(1.0)
+        ord.originX = startLoc.x
+        ord.originY = startLoc.y
+        ord.originZ = startLoc.z
 
-        val spawnedMatch = spawnedCustomers.values.firstOrNull { it.customerId.equals(ord.customerId, ignoreCase = true) }
-        val fKey = spawnedMatch?.fancyKey ?: "nc_ord_${ord.orderId}"
-        if (FancyNpcsHook.getManagedByKey(fKey) == null) {
+        val privKey = privateKeyFor(ord)
+        if (FancyNpcsHook.getManagedByKey(privKey) == null) {
             val hex = String.format(Locale.US, "#%06X", ord.customerStatus.color.value())
             val npc = FancyNpcsHook.spawnManagedNpc(
-                key = fKey,
+                key = privKey,
                 role = ManagedNpcRole.ORDER_MEETUP,
                 refId = ord.orderId,
                 displayName = ord.customerName,
@@ -1225,12 +1319,13 @@ object CustomerOrderManager : Listener {
                 location = startLoc,
                 skin = cust?.skin ?: "",
                 stealable = false,
-                turnToPlayer = false
+                turnToPlayer = false,
+                privateOwnerUuid = ord.playerUuid
             )
             ord.spawnedEntityUuid = npc.entityUuid
         }
         activeWalks[ord.orderId] = ActiveOrderWalk(
-            fancyKey = fKey,
+            fancyKey = privKey,
             waypoints = path,
             index = 0,
             returningHome = false,
@@ -1240,36 +1335,28 @@ object CustomerOrderManager : Listener {
     }
 
     private fun finishOrderAndWalkBack(ord: CustomerOrder) {
-        val cust = getCustomer(ord.customerId)
-        val lifeId = cust?.lifeNpcId
         ord.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
         ord.holoUuid = null
 
-        // Case A: Scheduled NPC returns to their job/home schedule seamlessly!
-        if (!lifeId.isNullOrBlank()) {
-            NpcLifeManager.clearMeetupOverride(lifeId)
-            return
-        }
+        val privKey = privateKeyFor(ord)
+        val managed = FancyNpcsHook.getManagedByKey(privKey)
+        val cust = getCustomer(ord.customerId)
+        val returnLoc = cust?.let { getCustomerOriginLocation(it, ord.meetupWorld) } ?: ord.originLocation()
 
-        // Case B: Stationary spawned customer walks back to their home location
-        val homeLoc = ord.originLocation()
-        val spawnedMatch = spawnedCustomers.values.firstOrNull { it.customerId.equals(ord.customerId, ignoreCase = true) }
-        if (spawnedMatch != null && homeLoc != null) {
-            val curLoc = FancyNpcsHook.getManagedByKey(spawnedMatch.fancyKey)?.location ?: ord.meetupLocation() ?: homeLoc
-            val backPath = WaypointGraph.findPathBetweenLocations(curLoc, homeLoc).toMutableList()
+        if (managed != null && returnLoc != null && managed.location.world == returnLoc.world) {
+            val backPath = WaypointGraph.findPathBetweenLocations(managed.location, returnLoc).toMutableList()
             ord.walkPhase = MeetupWalkPhase.WALKING_BACK
             activeWalks[ord.orderId] = ActiveOrderWalk(
-                fancyKey = spawnedMatch.fancyKey,
+                fancyKey = privKey,
                 waypoints = backPath,
                 index = 0,
                 returningHome = true,
-                lastX = curLoc.x,
-                lastZ = curLoc.z
+                lastX = managed.location.x,
+                lastZ = managed.location.z
             )
             return
         }
 
-        // Temporary order-only walker despawns cleanly
         despawnOrderNpc(ord)
     }
 
@@ -1277,29 +1364,34 @@ object CustomerOrderManager : Listener {
         val nowMs = System.currentTimeMillis()
         val graceTicks = DialogConfig.phone.meetupGraceTicks
 
-        // 1. Advance any customers walking BACK home after a completed/expired deal
         val backIter = activeWalks.entries.iterator()
         while (backIter.hasNext()) {
             val (oid, walk) = backIter.next()
             if (!walk.returningHome) continue
             val managed = FancyNpcsHook.getManagedByKey(walk.fancyKey)
+            val ordRef = orders[oid]
             if (managed == null || walk.index >= walk.waypoints.size) {
+                FancyNpcsHook.removeManagedNpc(walk.fancyKey)
+                if (ordRef != null) restoreGlobalCustomerForPlayer(ordRef.playerUuid, ordRef.customerId)
                 backIter.remove()
                 continue
             }
             val targetPt = walk.waypoints[walk.index]
             if (targetPt.world != managed.location.world) {
+                FancyNpcsHook.removeManagedNpc(walk.fancyKey)
+                if (ordRef != null) restoreGlobalCustomerForPlayer(ordRef.playerUuid, ordRef.customerId)
                 backIter.remove()
                 continue
             }
             val dx = targetPt.x - managed.location.x
             val dz = targetPt.z - managed.location.z
-            if (dx * dx + dz * dz <= 1.9 * 1.9) {
+            if (dx * dx + dz * dz <= 2.2 * 2.2) {
                 if (walk.index < walk.waypoints.size - 1) {
                     walk.index++
                     walk.stuckTicks = 0
                 } else {
-                    FancyNpcsHook.moveManagedNpc(walk.fancyKey, targetPt)
+                    FancyNpcsHook.removeManagedNpc(walk.fancyKey)
+                    if (ordRef != null) restoreGlobalCustomerForPlayer(ordRef.playerUuid, ordRef.customerId)
                     backIter.remove()
                 }
                 continue
@@ -1311,26 +1403,24 @@ object CustomerOrderManager : Listener {
             walk.lastZ = managed.location.z
             if (movedSq < 0.0008) {
                 walk.stuckTicks += 2
-                if (walk.stuckTicks >= 60) {
-                    walk.stuckTicks = 0
-                    FancyNpcsHook.moveManagedNpc(walk.fancyKey, targetPt)
+                if (walk.stuckTicks >= 50) {
+                    FancyNpcsHook.removeManagedNpc(walk.fancyKey)
+                    if (ordRef != null) restoreGlobalCustomerForPlayer(ordRef.playerUuid, ordRef.customerId)
+                    backIter.remove()
                 }
             } else {
                 walk.stuckTicks = 0
             }
         }
 
-        // 2. Drive active scheduled customer orders
         for (ord in orders.values.toList()) {
             if (ord.state != OrderState.SCHEDULED) continue
             val player = Bukkit.getPlayer(ord.playerUuid) ?: continue
-            val world = if (ord.meetupWorld.isNotBlank()) Bukkit.getWorld(ord.meetupWorld) ?: player.world else player.world
-            val curDay = world.fullTime / 24_000L
-            val curNorm = DayPeriod.normalizeTick(world.time)
+            val curDay = PlayerTimeManager.getDay(ord.playerUuid)
+            val curNorm = PlayerTimeManager.getTickOfDay(ord.playerUuid)
             val targetPeriod = ord.scheduledPeriod ?: continue
-            val expiryTick = (targetPeriod.endTick + graceTicks).coerceAtMost(23_950L)
+            val expiryTick = (targetPeriod.endTick + graceTicks).coerceAtMost(PlayerTimeManager.SLEEP_STOP_TICK)
 
-            // Check expiry (next day OR past end of scheduled period + grace window)
             if (curDay > ord.createdDay || (ord.walkPhase != MeetupWalkPhase.WALKING_TO_MEETUP && curNorm > expiryTick)) {
                 ord.state = OrderState.EXPIRED
                 finishOrderAndWalkBack(ord)
@@ -1346,7 +1436,6 @@ object CustomerOrderManager : Listener {
                 continue
             }
 
-            // Phase: WAITING_DEPART -> keep working at Hospital/Home until `departAtTick`!
             if (ord.walkPhase == MeetupWalkPhase.WAITING_DEPART) {
                 val depTick = if (ord.departAtTick >= 0L) ord.departAtTick else targetPeriod.startTick
                 if (curNorm >= depTick) {
@@ -1357,22 +1446,8 @@ object CustomerOrderManager : Listener {
 
             val destLoc = ord.meetupLocation() ?: continue
             val cust = getCustomer(ord.customerId)
-            val lifeId = cust?.lifeNpcId
 
-            // Phase: WALKING_TO_MEETUP
             if (ord.walkPhase == MeetupWalkPhase.WALKING_TO_MEETUP) {
-                if (!lifeId.isNullOrBlank()) {
-                    // Sync arrival status from NpcLifeManager!
-                    if (NpcLifeManager.isMeetupArrived(lifeId)) {
-                        onCustomerArrivedAtMeetup(player, ord, destLoc)
-                    } else if (!NpcLifeManager.isProfileOnMeetup(lifeId)) {
-                        // Recovery after server restart
-                        NpcLifeManager.startMeetupWalk(lifeId, ord.orderId, destLoc, ord.meetupLabel)
-                    }
-                    continue
-                }
-
-                // Standalone customer walker
                 var walk = activeWalks[ord.orderId]
                 if (walk == null || walk.returningHome) {
                     beginOrderWalk(player, ord)
@@ -1380,7 +1455,6 @@ object CustomerOrderManager : Listener {
                 }
                 val managed = FancyNpcsHook.getManagedByKey(walk.fancyKey)
                 if (managed == null) {
-                    // Virtual unloaded catch-up
                     val elapsedSec = ((nowMs - ord.walkStartedMs) / 1000.0).coerceAtLeast(0.0)
                     val walked = elapsedSec * (ord.walkSpeedBpt * 20.0)
                     if (walked >= ord.totalPathLength) {
@@ -1395,7 +1469,8 @@ object CustomerOrderManager : Listener {
                             location = destLoc,
                             skin = cust?.skin ?: "",
                             stealable = false,
-                            turnToPlayer = true
+                            turnToPlayer = true,
+                            privateOwnerUuid = ord.playerUuid
                         )
                         ord.spawnedEntityUuid = npc.entityUuid
                         onCustomerArrivedAtMeetup(player, ord, destLoc)
@@ -1449,11 +1524,29 @@ object CustomerOrderManager : Listener {
                 continue
             }
 
-            // Phase: ARRIVED -> keep hologram alive if chunk loaded
             if (ord.walkPhase == MeetupWalkPhase.ARRIVED && tickCounter % 30 == 0) {
+                val privKey = privateKeyFor(ord)
+                if (FancyNpcsHook.getManagedByKey(privKey) == null) {
+                    hideGlobalCustomerForPlayer(player, ord.customerId)
+                    val hex = String.format(Locale.US, "#%06X", ord.customerStatus.color.value())
+                    val npc = FancyNpcsHook.spawnManagedNpc(
+                        key = privKey,
+                        role = ManagedNpcRole.ORDER_MEETUP,
+                        refId = ord.orderId,
+                        displayName = ord.customerName,
+                        miniMessageName = "<$hex><bold>${ord.customerName}",
+                        jobId = "citizen",
+                        location = destLoc,
+                        skin = cust?.skin ?: "",
+                        stealable = false,
+                        turnToPlayer = true,
+                        privateOwnerUuid = ord.playerUuid
+                    )
+                    ord.spawnedEntityUuid = npc.entityUuid
+                }
                 val holo = ord.holoUuid?.let { Bukkit.getEntity(it) as? TextDisplay }
                 if (holo == null || !holo.isValid) {
-                    spawnMeetupWaitingHolo(ord, destLoc)
+                    spawnMeetupWaitingHolo(player, ord, destLoc)
                 }
             }
         }
@@ -1462,7 +1555,7 @@ object CustomerOrderManager : Listener {
     private fun onCustomerArrivedAtMeetup(player: Player, ord: CustomerOrder, destLoc: Location) {
         ord.walkPhase = MeetupWalkPhase.ARRIVED
         saveOrders()
-        spawnMeetupWaitingHolo(ord, destLoc)
+        spawnMeetupWaitingHolo(player, ord, destLoc)
         if (!ord.notifiedArrival) {
             ord.notifiedArrival = true
             val cashStr = MoneyHook.formatCurrency(ord.askingPrice, DialogConfig.moneyHud.currencySymbol, false)
@@ -1478,13 +1571,14 @@ object CustomerOrderManager : Listener {
         }
     }
 
-    private fun spawnMeetupWaitingHolo(ord: CustomerOrder, spawnLoc: Location) {
+    private fun spawnMeetupWaitingHolo(player: Player, ord: CustomerOrder, spawnLoc: Location) {
         ord.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
         if (!spawnLoc.world.isChunkLoaded(spawnLoc.blockX shr 4, spawnLoc.blockZ shr 4)) return
         val unitLbl = if (ord.isJar) "Jar" else "Baggie"
         val cashStr = MoneyHook.formatCurrency(ord.askingPrice, DialogConfig.moneyHud.currencySymbol, false)
         val holo = spawnLoc.world.spawn(spawnLoc.clone().add(0.0, 2.35, 0.0), TextDisplay::class.java) { td ->
             SafeStorage.tagManagedDisplay(td)
+            td.isVisibleByDefault = false
             td.billboard = Display.Billboard.CENTER
             td.isShadowed = true
             td.backgroundColor = Color.fromARGB(185, 16, 18, 24)
@@ -1496,12 +1590,15 @@ object CustomerOrderManager : Listener {
                     .append(Component.text("Paying $cashStr • [Right-Click to Hand Over]", GREEN, TextDecoration.BOLD))
             )
         }
+        player.showEntity(plugin, holo)
         ord.holoUuid = holo.uniqueId
     }
 
     private fun despawnOrderNpc(ord: CustomerOrder) {
         activeWalks.remove(ord.orderId)
+        FancyNpcsHook.removeManagedNpc(privateKeyFor(ord))
         FancyNpcsHook.removeManagedNpc("nc_ord_${ord.orderId}")
+        restoreGlobalCustomerForPlayer(ord.playerUuid, ord.customerId)
         ord.holoUuid?.let { Bukkit.getEntity(it)?.remove() }
         ord.spawnedEntityUuid = null
         ord.holoUuid = null
@@ -1597,7 +1694,8 @@ object CustomerOrderManager : Listener {
                 maxBudget = customMax,
                 skin = s.getString("skin") ?: "",
                 regionId = (s.getString("region-id") ?: "").trim().lowercase(),
-                lifeNpcId = s.getString("life-npc-id")?.takeIf { it.isNotBlank() }?.lowercase()
+                lifeNpcId = s.getString("life-npc-id")?.takeIf { it.isNotBlank() }?.lowercase(),
+                allowedStrains = s.getStringList("allowed-strains").mapNotNull { StrainType.parse(it) }
             )
         }
     }
@@ -1764,184 +1862,141 @@ object CustomerOrderManager : Listener {
 
     private val DEFAULT_CUSTOMERS_YML = """
         # ====================================================================
-        # North City Customers Roster (customers.yml)
-        # Players unlock customers by giving them a Free Sample matching their preferences!
-        # Living Status Tiers: LOW | MIDDLE | UPPER | LUXURY
+        # North City — Region 1: Rustside (Starter Poor District — OG Kush Only)
+        # 10 Low-Budget Residents ($65-$95) + 2 Higher-Budget Buyers ($170-$185)
         # ====================================================================
         customers:
-          kyle_cooley:
-            name: "Kyle Cooley"
-            district: "Motel Strip"
-            region-id: "motel_strip"
-            living-status: "LOW"
-            favorite-strain: "og_kush"
-            preferred-effects: ["Calming", "Calorie-Dense"]
-          austin_steiner:
-            name: "Austin Steiner"
-            district: "Motel Strip"
-            region-id: "motel_strip"
-            living-status: "LOW"
-            favorite-strain: "og_kush"
-            preferred-effects: ["Calming", "Sneaky"]
-          kathy_henderson:
-            name: "Kathy Henderson"
-            district: "Northtown"
-            region-id: "northtown"
-            living-status: "LOW"
-            favorite-strain: "sour_diesel"
-            preferred-effects: ["Refreshing", "Energizing"]
-          jessi_waters:
-            name: "Jessi Waters"
-            district: "Westville"
-            region-id: "westville"
-            living-status: "MIDDLE"
-            favorite-strain: "green_crack"
-            preferred-effects: ["Energizing", "Athletic"]
-          beth_penn:
-            name: "Beth Penn"
-            district: "Northtown"
-            region-id: "northtown"
-            living-status: "MIDDLE"
-            favorite-strain: "og_kush"
-            preferred-effects: ["Calming", "Gingeritis"]
-          peter_file:
-            name: "Peter File"
-            district: "Westville"
-            region-id: "westville"
-            living-status: "MIDDLE"
-            favorite-strain: "sour_diesel"
-            preferred-effects: ["Refreshing", "Spicy"]
-          greg_figgle:
-            name: "Greg Figgle"
-            district: "Downtown"
-            region-id: "downtown"
-            living-status: "UPPER"
-            favorite-strain: "green_crack"
-            preferred-effects: ["Energizing", "Tropic Thunder"]
-          donna_martin:
-            name: "Donna Martin"
-            district: "Downtown"
-            region-id: "downtown"
-            living-status: "UPPER"
-            favorite-strain: "granddaddy_purple"
-            preferred-effects: ["Sedating", "Foggy"]
-          ludwig_meyer:
-            name: "Ludwig Meyer"
-            district: "Downtown"
-            region-id: "downtown"
-            living-status: "UPPER"
-            favorite-strain: "sour_diesel"
-            preferred-effects: ["Refreshing", "Bright-Eyed"]
-          dean_webster:
-            name: "Dean Webster"
-            district: "Docks"
-            region-id: "docks"
-            living-status: "LUXURY"
-            favorite-strain: "granddaddy_purple"
-            preferred-effects: ["Sedating", "Thought-Provoking"]
-          genghis_barn:
-            name: "Genghis Barn"
-            district: "Suburbia"
-            region-id: "suburbia"
-            living-status: "LUXURY"
-            favorite-strain: "green_crack"
-            preferred-effects: ["Energizing", "Athletic"]
-          mrs_ming:
-            name: "Mrs. Ming"
-            district: "Uptown"
-            region-id: "uptown"
-            living-status: "LUXURY"
-            favorite-strain: "granddaddy_purple"
-            preferred-effects: ["Sedating", "Calming"]
           dr_nadia:
             name: "Dr. Nadia Karim"
-            district: "North City Hospital"
-            region-id: "hospital"
+            district: "Rustside"
+            region-id: "rustside"
             life-npc-id: "dr_nadia"
             skin: "nc_dr_nadia.png"
-            living-status: "UPPER"
+            living-status: "LOW"
+            max-budget: 95
             favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
             preferred-effects: ["Calming", "Refreshing"]
           nurse_omar:
             name: "Nurse Omar Haddad"
-            district: "North City Hospital"
-            region-id: "hospital"
+            district: "Rustside"
+            region-id: "rustside"
             life-npc-id: "nurse_omar"
             skin: "nc_nurse_omar.png"
-            living-status: "MIDDLE"
-            favorite-strain: "sour_diesel"
-            preferred-effects: ["Energizing", "Refreshing"]
+            living-status: "LOW"
+            max-budget: 88
+            favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
+            preferred-effects: ["Calming", "Energizing"]
           mech_victor:
             name: "Victor Russo"
-            district: "Docks Garage"
-            region-id: "docks"
+            district: "Rustside"
+            region-id: "rustside"
             life-npc-id: "mech_victor"
             skin: "nc_mech_victor.png"
-            living-status: "MIDDLE"
-            favorite-strain: "green_crack"
-            preferred-effects: ["Energizing", "Athletic"]
+            living-status: "LOW"
+            max-budget: 90
+            favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
+            preferred-effects: ["Calming", "Athletic"]
           chef_mateo:
             name: "Chef Mateo Cruz"
-            district: "Downtown Bistro"
-            region-id: "downtown"
+            district: "Rustside"
+            region-id: "rustside"
             life-npc-id: "chef_mateo"
             skin: "nc_chef_mateo.png"
-            living-status: "UPPER"
-            favorite-strain: "sour_diesel"
-            preferred-effects: ["Spicy", "Calorie-Dense"]
+            living-status: "LOW"
+            max-budget: 92
+            favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
+            preferred-effects: ["Calming", "Calorie-Dense"]
           barista_chloe:
             name: "Chloe Bennett"
-            district: "Northtown Cafe"
-            region-id: "northtown"
+            district: "Rustside"
+            region-id: "rustside"
             life-npc-id: "barista_chloe"
             skin: "nc_barista_chloe.png"
-            living-status: "MIDDLE"
+            living-status: "LOW"
+            max-budget: 80
             favorite-strain: "og_kush"
-            preferred-effects: ["Calming", "Energizing"]
+            allowed-strains: ["og_kush"]
+            preferred-effects: ["Calming", "Refreshing"]
           banker_arthur:
             name: "Arthur Sterling"
-            district: "Uptown Financial"
-            region-id: "uptown"
+            district: "Rustside"
+            region-id: "rustside"
             life-npc-id: "banker_arthur"
             skin: "nc_banker_arthur.png"
-            living-status: "LUXURY"
-            favorite-strain: "granddaddy_purple"
-            preferred-effects: ["Sedating", "Thought-Provoking"]
+            living-status: "LOW"
+            max-budget: 95
+            favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
+            preferred-effects: ["Calming", "Thought-Provoking"]
           lawyer_sofia:
             name: "Sofia Al-Mansoor"
-            district: "Downtown Chambers"
-            region-id: "downtown"
+            district: "Rustside"
+            region-id: "rustside"
             life-npc-id: "lawyer_sofia"
             skin: "nc_lawyer_sofia.png"
-            living-status: "LUXURY"
-            favorite-strain: "granddaddy_purple"
+            living-status: "LOW"
+            max-budget: 94
+            favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
             preferred-effects: ["Calming", "Bright-Eyed"]
           courier_devon:
             name: "Devon Brooks"
-            district: "Westville Express"
-            region-id: "westville"
+            district: "Rustside"
+            region-id: "rustside"
             life-npc-id: "courier_devon"
             skin: "nc_courier_devon.png"
             living-status: "LOW"
-            favorite-strain: "green_crack"
-            preferred-effects: ["Athletic", "Sneaky"]
+            max-budget: 72
+            favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
+            preferred-effects: ["Calming", "Sneaky"]
           janitor_hank:
             name: "Hank Kowalski"
-            district: "Motel Strip"
-            region-id: "motel_strip"
+            district: "Rustside"
+            region-id: "rustside"
             life-npc-id: "janitor_hank"
             skin: "nc_janitor_hank.png"
             living-status: "LOW"
+            max-budget: 65
             favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
             preferred-effects: ["Calming", "Foggy"]
           dj_zara:
             name: "Zara Novak"
-            district: "Suburbia Lounge"
-            region-id: "suburbia"
+            district: "Rustside"
+            region-id: "rustside"
             life-npc-id: "dj_zara"
             skin: "nc_dj_zara.png"
-            living-status: "UPPER"
-            favorite-strain: "granddaddy_purple"
-            preferred-effects: ["Tropic Thunder", "Bright-Eyed"]
+            living-status: "LOW"
+            max-budget: 85
+            favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
+            preferred-effects: ["Calming", "Tropic Thunder"]
+          pawn_sal:
+            name: "Sal Moretti"
+            district: "Rustside"
+            region-id: "rustside"
+            life-npc-id: "pawn_sal"
+            skin: "nc_pawn_sal.png"
+            living-status: "MIDDLE"
+            max-budget: 185
+            favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
+            preferred-effects: ["Calming", "Refreshing"]
+          foreman_elena:
+            name: "Elena Rostova"
+            district: "Rustside"
+            region-id: "rustside"
+            life-npc-id: "foreman_elena"
+            skin: "nc_foreman_elena.png"
+            living-status: "MIDDLE"
+            max-budget: 170
+            favorite-strain: "og_kush"
+            allowed-strains: ["og_kush"]
+            preferred-effects: ["Calming", "Energizing"]
     """.trimIndent() + "\n"
 }

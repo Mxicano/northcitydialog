@@ -39,7 +39,8 @@ data class CustomerProfile(
     val maxBudget: Double = status.maxBudget,
     val skin: String = "",
     val regionId: String = "",
-    val lifeNpcId: String? = null
+    val lifeNpcId: String? = null,
+    val allowedStrains: List<StrainType> = emptyList()
 ) {
     fun effectiveRegionId(): String =
         regionId.trim().lowercase().ifBlank {

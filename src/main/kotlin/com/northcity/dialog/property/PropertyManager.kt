@@ -197,6 +197,78 @@ object PropertyManager : Listener {
     fun propertyIds(): List<String> = definitions.keys.sorted()
     fun getProperty(id: String): PropertyDefinition? = definitions[id.lowercase()]
 
+    fun hasAnyProperty(ownerUuid: UUID): Boolean =
+        instances.values.any { it.ownerUuid == ownerUuid }
+
+    fun spawnLandlordNpc(location: Location, customName: String = "Apartment Landlord", skin: String = "nc_banker_arthur.png"): com.northcity.dialog.compat.ManagedFancyNpc {
+        val fKey = "nc_landlord_${location.blockX}_${location.blockZ}".replace("-", "n")
+        return com.northcity.dialog.compat.FancyNpcsHook.spawnManagedNpc(
+            key = fKey,
+            role = com.northcity.dialog.compat.ManagedNpcRole.LANDLORD,
+            refId = "landlord",
+            displayName = customName,
+            miniMessageName = "<#FCC860><bold>$customName",
+            jobId = "citizen",
+            location = location,
+            skin = skin,
+            stealable = false,
+            turnToPlayer = true
+        )
+    }
+
+    fun openLandlordDialog(player: Player, landlordName: String, originLoc: Location) {
+        if (com.northcity.dialog.session.DialogManager.get(player.uniqueId) != null) return
+        com.northcity.dialog.npc.NpcVoiceManager.speak(player, com.northcity.dialog.npc.NpcVoiceType.SHOPKEEPER, landlordName, originLoc)
+
+        val unowned = definitions.values.filter { getInstance(it.id, player.uniqueId) == null }.sortedBy { it.price }
+        val theme = DialogConfig.themeForSpeaker(landlordName)
+
+        if (unowned.isEmpty()) {
+            val allOwned = definitions.isNotEmpty()
+            val msg = if (allOwned) {
+                "Welcome back, ${player.name}! You already own every property I manage. Make yourself at home."
+            } else {
+                "No apartments are registered yet! Ask an admin to create a Motel Room door in /ncadmin -> Step 9."
+            }
+            val session = com.northcity.dialog.session.DialogSession(
+                player = player,
+                theme = theme,
+                rawSpeakerName = landlordName,
+                rawText = msg,
+                rawOptions = listOf("Leave (Thanks)"),
+                origin = player.location.clone(),
+                onSelectOption = {},
+                onAdvance = {},
+                onCancel = {}
+            )
+            com.northcity.dialog.session.DialogManager.start(session)
+            return
+        }
+
+        val offerList = unowned.take(2)
+        val options = offerList.map { "Buy ${it.displayName} ($${it.price.toInt()})" } + listOf("Leave (Maybe Later)")
+        val intro = if (!com.northcity.dialog.phone.PlayerTimeManager.hasBoughtApartment(player.uniqueId)) {
+            "Welcome to North City, ${player.name}! You need a place of your own before your day can begin. Interested in buying your first apartment?"
+        } else {
+            "Looking to expand your real estate, ${player.name}? Here's what I currently have available:"
+        }
+        val session = com.northcity.dialog.session.DialogSession(
+            player = player,
+            theme = theme,
+            rawSpeakerName = landlordName,
+            rawText = intro,
+            rawOptions = options,
+            origin = player.location.clone(),
+            onSelectOption = { idx ->
+                val chosen = offerList.getOrNull(idx) ?: return@DialogSession
+                purchaseOrGrantProperty(player, chosen, freeGrant = false)
+            },
+            onAdvance = {},
+            onCancel = {}
+        )
+        com.northcity.dialog.session.DialogManager.start(session)
+    }
+
     fun isInsideInterior(player: Player): Boolean =
         activeVisits.containsKey(player.uniqueId) || player.world.name.equals(DialogConfig.properties.worldName, ignoreCase = true)
 
@@ -420,6 +492,7 @@ object PropertyManager : Listener {
                 .append(Component.text("Purchased '${def.displayName}'! Your private interior is ready.", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
         )
         playSound(player, "minecraft:entity.player.levelup", 1.3f)
+        com.northcity.dialog.phone.PlayerTimeManager.unlockApartmentTime(player, announce = true)
         return inst
     }
 

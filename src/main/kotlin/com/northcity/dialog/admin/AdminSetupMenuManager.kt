@@ -642,6 +642,9 @@ object AdminSetupMenuManager : Listener {
         inv.setItem(24, card(Material.BEACON, "+ Add Map Landmark POI Here", "Region: ${WorldGuardHook.primaryRegionName(player.location)}", PURPLE, "Adds a visible landmark pin on the Aerial Satellite Map & GPS Map right at your position."))
         holder.slotActionMap[24] = "infra:add_poi"
 
+        inv.setItem(31, card(Material.PLAYER_HEAD, "+ Spawn Apartment Landlord NPC", "Unlocks Player Clock on Purchase", GREEN, "Spawns the Apartment Landlord FancyNpc right here! New players buy their first apartment from him to start their 07:00 AM clock."))
+        holder.slotActionMap[31] = "infra:spawn_landlord"
+
         inv.setItem(30, card(Material.WOODEN_AXE, "Property Template: Set Pos1", "Custom Interior Corner 1", ACCENT, "Sets Corner 1 of a custom property interior."))
         holder.slotActionMap[30] = "infra:pos1"
 
@@ -1013,6 +1016,12 @@ object AdminSetupMenuManager : Listener {
                 val poi = MapAppManager.addPoi(id, "landmark", label, player.location)
                 playClick(player, 1.4f)
                 player.sendMessage(Component.text("[Map POI] Added '${poi.label}' at (${poi.x.toInt()}, ${poi.z.toInt()})!", GREEN))
+                openInfraScreen(player)
+            }
+            action == "infra:spawn_landlord" -> {
+                PropertyManager.spawnLandlordNpc(player.location)
+                playClick(player, 1.4f)
+                player.sendMessage(Component.text("[Setup] Spawned Apartment Landlord FancyNpc here!", GREEN))
                 openInfraScreen(player)
             }
             action == "infra:pos1" -> {

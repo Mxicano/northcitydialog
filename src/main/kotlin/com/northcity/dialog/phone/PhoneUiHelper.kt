@@ -23,6 +23,7 @@ object PhoneUiHelper {
     const val UI_SUPPLIERS: Char = ''
     const val UI_BANK: Char = ''
     const val UI_MAP: Char = ''
+    const val UI_CHAT: Char = ''
 
     const val CMD_BLANK = 3210
     const val CMD_BACK = 3211
@@ -31,24 +32,72 @@ object PhoneUiHelper {
     const val CMD_ACCEPT = 3214
     const val CMD_MINUS = 3215
     const val CMD_PLUS = 3216
+    const val CMD_APP_NETWORK = 3243
 
-    /** Converts a vertical phone screen coordinate (row 0..5, col 2..6) to a 54-slot inventory index. */
+    private val ENTITY_HEAD_CMD: Map<String, Int> = mapOf(
+        "dr_nadia" to 3220,
+        "nurse_omar" to 3221,
+        "mech_victor" to 3222,
+        "chef_mateo" to 3223,
+        "barista_chloe" to 3224,
+        "banker_arthur" to 3225,
+        "lawyer_sofia" to 3226,
+        "courier_devon" to 3227,
+        "janitor_hank" to 3228,
+        "dj_zara" to 3229,
+        "pawn_sal" to 3230,
+        "foreman_elena" to 3231,
+        "cop_dante" to 3232,
+        "cop_claire" to 3233,
+        "cop_raymond" to 3234,
+        "albert" to 3235,
+        "shirley" to 3236,
+        "salvador" to 3237,
+        "benji" to 3238,
+        "molly" to 3239,
+        "brad" to 3240,
+        "jane" to 3241,
+        "system" to 3242
+    )
+
+    fun headCmdFor(rawIdOrContact: String?): Int {
+        if (rawIdOrContact.isNullOrBlank()) return 3242
+        val clean = rawIdOrContact.trim().lowercase()
+            .removePrefix("customer:")
+            .removePrefix("supplier:")
+            .removePrefix("dealer:")
+            .removePrefix("cop:")
+            .removePrefix("npc:")
+        return ENTITY_HEAD_CMD[clean] ?: 3242
+    }
+
+    /** Creates an NPC's custom 2D Character Head Avatar item (using native 1.21.4 item_model). */
+    fun characterHead(
+        rawIdOrContact: String?,
+        title: String,
+        sub: String,
+        subCol: TextColor,
+        desc: String,
+        footer: String? = null
+    ): ItemStack {
+        val cmd = headCmdFor(rawIdOrContact)
+        return ItemStack(Material.PAPER, 1).apply {
+            editMeta { m ->
+                FarmingItems.applyPaperModel(m, cmd)
+                FarmingItems.applySchedule1Tooltip(m, title, sub, subCol, desc, footer)
+            }
+        }
+    }
+
     fun slot(row: Int, col: Int): Int = row * 9 + col
 
-    /** All 20 content slots inside the vertical 5-column phone body (rows 0..3, cols 2..6). */
     val GRID_20_SLOTS: List<Int> = (0..3).flatMap { r -> (2..6).map { c -> slot(r, c) } }
 
-    /** 15 content slots below a 1-row top banner inside the vertical phone (rows 1..3, cols 2..6). */
     val GRID_15_SLOTS: List<Int> = (1..3).flatMap { r -> (2..6).map { c -> slot(r, c) } }
 
-    /**
-     * Composes the inventory title Component that overlays the custom 176x148 Vertical Portrait Smartphone PNG
-     * cleanly over a 54-slot inventory AND prints a short live header label right inside the phone's top bar!
-     */
     fun buildTitle(uiGlyph: Char, headerLabel: String, headerColor: TextColor = NamedTextColor.WHITE): Component {
         val clipped = if (headerLabel.length > 15) headerLabel.take(14) + "." else headerLabel
         return Component.text()
-            // Shift from title origin x=8 to x=0 so 176x148 overlay aligns pixel-perfect with generic_54
             .append(FontMetrics.space(-8))
             .append(
                 Component.text(uiGlyph.toString())
@@ -56,7 +105,6 @@ object PhoneUiHelper {
                     .color(NamedTextColor.WHITE)
                     .shadowColor(ShadowColor.none())
             )
-            // Glyph advances 177px (x=0 -> x=177); jump back -132px to x=45 inside the phone header bar!
             .append(FontMetrics.space(-132))
             .append(
                 Component.text(clipped)

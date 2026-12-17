@@ -82,6 +82,8 @@ data class EconomyConfig(
     val lockMainInventory: Boolean = true,
     val adminBypassInventoryLock: Boolean = true,
     val hideInventoryInPhone: Boolean = true,
+    val requireApartmentForTime: Boolean = true,
+    val personalTimeTicksPerSecond: Double = 16.67,
     val autoTriggerIntroOnJoin: Boolean = true,
     val introRejoinDelayTicks: Long = 40L,
     val onResetCommands: List<String> = listOf("typewriter trigger %player_name% first_join_intro")
@@ -350,6 +352,8 @@ object DialogConfig {
             lockMainInventory = yaml.getBoolean("economy.lock-main-inventory", true),
             adminBypassInventoryLock = yaml.getBoolean("economy.admin-bypass-inventory-lock", true),
             hideInventoryInPhone = yaml.getBoolean("economy.hide-inventory-in-phone", true),
+            requireApartmentForTime = yaml.getBoolean("economy.require-apartment-for-time", true),
+            personalTimeTicksPerSecond = yaml.getDouble("economy.personal-time-ticks-per-second", 16.67).coerceIn(1.0, 200.0),
             autoTriggerIntroOnJoin = yaml.getBoolean("economy.auto-trigger-intro-on-join", true),
             introRejoinDelayTicks = yaml.getLong("economy.intro-rejoin-delay-ticks", 40L).coerceIn(10L, 200L),
             onResetCommands = yaml.getStringList("economy.on-reset-commands").ifEmpty {
@@ -508,7 +512,7 @@ object DialogConfig {
 
     private val DEFAULT_YAML = """
         # ============================================
-        # NorthCityDialog v4.7 Configuration (Paper 1.21.4)
+        # NorthCityDialog v5.1 Configuration (Paper 1.21.4)
         # Reload live in-game via: /ncdialog reload
         # ============================================
         hud:
@@ -554,6 +558,10 @@ object DialogConfig {
           admin-bypass-inventory-lock: true
           # Temporarily hide player inventory & hotbar items while the Vertical Phone is open
           hide-inventory-in-phone: true
+          # Freeze new players at 07:00 AM Day 1 until they buy an apartment from the Landlord NPC or property door
+          require-apartment-for-time: true
+          # Personal clock speed in Minecraft ticks per real second (16.67 = ~1 in-game minute per real second)
+          personal-time-ticks-per-second: 16.67
           # If true, brand-new players AND anyone who disconnected mid-intro automatically replay first_join_intro on join!
           auto-trigger-intro-on-join: true
           intro-rejoin-delay-ticks: 40

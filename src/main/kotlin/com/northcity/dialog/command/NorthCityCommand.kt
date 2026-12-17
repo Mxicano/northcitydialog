@@ -178,19 +178,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
 
             "trust" -> handleTrustCommand(sender, args)
 
-            "time" -> {
-                val world = (sender as? Player)?.world ?: NpcLifeManager.getPrimaryWorld()
-                if (world == null) {
-                    sender.sendMessage(Component.text("No loaded world found.", NamedTextColor.RED))
-                    return true
-                }
-                val day = NpcLifeManager.currentInGameDay(world)
-                val clock = NpcLifeManager.formatInGameClock(world.time)
-                sender.sendMessage(
-                    Component.text("[NorthCity Clock] ", accent, TextDecoration.BOLD)
-                        .append(Component.text("Day $day — $clock (${world.time} ticks)", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
-                )
-            }
+            "time" -> handlePersonalTimeCommand(sender, args)
 
             "police" -> {
                 if (args.size < 2) {
@@ -292,7 +280,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     " | Cash: $c | Bank: $b | Police: $phase"
                 } else ""
                 sender.sendMessage(
-                    Component.text("[NorthCityDialog v4.9.0] ", accent)
+                    Component.text("[NorthCityDialog v5.1.0] ", accent)
                         .append(Component.text("Day $day | NPCs: ${NpcLifeManager.count()} | Nodes: ${WaypointGraph.count()} | Vault: ${MoneyHook.isVaultConnected()}$extra", NamedTextColor.GRAY))
                 )
             }
@@ -625,6 +613,66 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
         }
     }
 
+    private fun handlePersonalTimeCommand(sender: CommandSender, args: Array<out String>) {
+        val sub = args.getOrNull(1)?.lowercase() ?: "get"
+        when (sub) {
+            "get", "status" -> {
+                val target = if (args.size >= 3) Bukkit.getPlayerExact(args[2]) else (sender as? Player)
+                if (target == null) { sender.sendMessage(Component.text("Specify an online player.", NamedTextColor.RED)); return }
+                val st = com.northcity.dialog.phone.PlayerTimeManager.getOrCreate(target.uniqueId)
+                val clk = com.northcity.dialog.phone.DayPeriod.formatClock12(st.tickOfDay)
+                val status = when {
+                    !st.apartmentBought -> "FROZEN (Needs Apartment)"
+                    st.needsSleep -> "PAUSED AT 04:00 AM (Needs Sleep)"
+                    else -> "RUNNING"
+                }
+                sender.sendMessage(
+                    Component.text("[Personal Clock • ${target.name}] ", accent, TextDecoration.BOLD)
+                        .append(Component.text("Day ${st.day} — $clk (${st.tickOfDay} ticks) | $status", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+                )
+            }
+            "set" -> {
+                if (args.size < 4) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog time set <player> <HH:MM|ticks>", NamedTextColor.YELLOW))
+                    return
+                }
+                val target = Bukkit.getPlayerExact(args[2]) ?: run { notOnline(sender, args[2]); return }
+                val tick = args[3].toLongOrNull() ?: NpcLifeManager.parseClockToTick(args[3])
+                com.northcity.dialog.phone.PlayerTimeManager.setPlayerClock(target, tickOfDay = tick)
+                sender.sendMessage(Component.text("[Personal Clock] Set ${target.name}'s time to ${com.northcity.dialog.phone.DayPeriod.formatClock12(tick)}!", NamedTextColor.GREEN))
+            }
+            "day" -> {
+                if (args.size < 4) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog time day <player> <dayNumber>", NamedTextColor.YELLOW))
+                    return
+                }
+                val target = Bukkit.getPlayerExact(args[2]) ?: run { notOnline(sender, args[2]); return }
+                val d = args[3].toLongOrNull()?.coerceAtLeast(1L) ?: return
+                com.northcity.dialog.phone.PlayerTimeManager.setPlayerClock(target, day = d)
+                sender.sendMessage(Component.text("[Personal Clock] Set ${target.name} to Day $d!", NamedTextColor.GREEN))
+            }
+            "unlock" -> {
+                val target = if (args.size >= 3) Bukkit.getPlayerExact(args[2]) else (sender as? Player)
+                if (target == null) { sender.sendMessage(Component.text("Specify an online player.", NamedTextColor.RED)); return }
+                com.northcity.dialog.phone.PlayerTimeManager.unlockApartmentTime(target, announce = true)
+                sender.sendMessage(Component.text("[Personal Clock] Unlocked ${target.name}'s personal clock!", NamedTextColor.GREEN))
+            }
+            "freeze" -> {
+                val target = if (args.size >= 3) Bukkit.getPlayerExact(args[2]) else (sender as? Player)
+                if (target == null) { sender.sendMessage(Component.text("Specify an online player.", NamedTextColor.RED)); return }
+                com.northcity.dialog.phone.PlayerTimeManager.freezeApartmentTime(target)
+                sender.sendMessage(Component.text("[Personal Clock] Froze ${target.name} at 07:00 AM.", NamedTextColor.YELLOW))
+            }
+            "sleep" -> {
+                val target = if (args.size >= 3) Bukkit.getPlayerExact(args[2]) else (sender as? Player)
+                if (target == null) { sender.sendMessage(Component.text("Specify an online player.", NamedTextColor.RED)); return }
+                com.northcity.dialog.phone.PlayerTimeManager.forceSleepNextDay(target)
+                sender.sendMessage(Component.text("[Personal Clock] Advanced ${target.name} to next morning (07:00 AM)!", NamedTextColor.GREEN))
+            }
+            else -> sender.sendMessage(Component.text("Usage: /ncdialog time <get|set|day|unlock|freeze|sleep> ...", NamedTextColor.YELLOW))
+        }
+    }
+
     private fun handleInvLockCommand(sender: CommandSender, args: Array<out String>) {
         when (args.getOrNull(1)?.lowercase()) {
             "status" -> {
@@ -933,6 +981,28 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 val sups = SupplierManager.allSuppliers()
                 sender.sendMessage(Component.text("[Suppliers (${sups.size})] ", accent).append(Component.text(sups.joinToString(", ") { "${it.id} (${it.name})" }, NamedTextColor.WHITE)))
             }
+            "testreferral" -> {
+                if (sender !is Player) { playerOnly(sender); return }
+                val sid = args.getOrNull(2) ?: "shirley"
+                if (!com.northcity.dialog.phone.NpcNetworkManager.previewSupplierReferralDialog(sender, sid)) {
+                    sender.sendMessage(Component.text("Unknown supplier referral '$sid'. Try: shirley, salvador.", NamedTextColor.RED))
+                }
+            }
+            "unlock" -> {
+                if (args.size < 4) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog supplier unlock <player> <albert|shirley|salvador|all>", NamedTextColor.YELLOW))
+                    return
+                }
+                val target = Bukkit.getPlayerExact(args[2]) ?: run { notOnline(sender, args[2]); return }
+                val sid = args[3].lowercase()
+                if (sid == "all") {
+                    val n = com.northcity.dialog.phone.NpcNetworkManager.unlockAllSuppliers(target.uniqueId)
+                    sender.sendMessage(Component.text("[Supplier] Unlocked $n supplier contact(s) for ${target.name}!", NamedTextColor.GREEN))
+                } else {
+                    com.northcity.dialog.phone.NpcNetworkManager.unlockSupplier(target.uniqueId, sid)
+                    sender.sendMessage(Component.text("[Supplier] Unlocked supplier '$sid' for ${target.name}!", NamedTextColor.GREEN))
+                }
+            }
             "trust" -> {
                 // /ncdialog supplier trust <player> <supplier_id> <set|add|get> [amount]
                 if (args.size < 5) {
@@ -1005,6 +1075,28 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                             .append(Component.text("— ${d.name} ", d.accentColor, TextDecoration.BOLD))
                             .append(Component.text("(Fee: $${d.signingFee.toInt()} | Cut: $cutPct% | Slots: ${d.maxSlots})", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false))
                     )
+                }
+            }
+            "testreferral" -> {
+                if (sender !is Player) { playerOnly(sender); return }
+                val did = args.getOrNull(2) ?: "benji"
+                if (!com.northcity.dialog.phone.NpcNetworkManager.previewDealerReferralDialog(sender, did)) {
+                    sender.sendMessage(Component.text("Unknown dealer referral '$did'. Try: benji, molly, brad, jane.", NamedTextColor.RED))
+                }
+            }
+            "unlock" -> {
+                if (args.size < 4) {
+                    sender.sendMessage(Component.text("Usage: /ncdialog dealer unlock <player> <dealer_id|all>", NamedTextColor.YELLOW))
+                    return
+                }
+                val target = Bukkit.getPlayerExact(args[2]) ?: run { notOnline(sender, args[2]); return }
+                val did = args[3].lowercase()
+                if (did == "all") {
+                    val n = com.northcity.dialog.phone.NpcNetworkManager.unlockAllDealers(target.uniqueId)
+                    sender.sendMessage(Component.text("[Dealer] Unlocked $n dealer referral(s) for ${target.name}!", NamedTextColor.GREEN))
+                } else {
+                    com.northcity.dialog.phone.NpcNetworkManager.unlockDealer(target.uniqueId, did)
+                    sender.sendMessage(Component.text("[Dealer] Unlocked dealer '$did' for ${target.name}!", NamedTextColor.GREEN))
                 }
             }
             "spawn" -> {
@@ -1518,6 +1610,13 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
 
     private fun handlePropertyCommand(sender: CommandSender, args: Array<out String>) {
         when (args.getOrNull(1)?.lowercase()) {
+            "landlord" -> {
+                if (sender !is Player) { playerOnly(sender); return }
+                val skin = args.getOrNull(2) ?: "nc_banker_arthur.png"
+                val name = args.drop(3).joinToString(" ").ifBlank { "Apartment Landlord" }
+                PropertyManager.spawnLandlordNpc(sender.location, name, skin)
+                sender.sendMessage(Component.text("[Property] Spawned '$name' FancyNpc here! Players buy their first apartment from them to start their clock.", NamedTextColor.GREEN))
+            }
             "pos1" -> {
                 if (sender !is Player) { playerOnly(sender); return }
                 PropertyManager.setPos1(sender)
@@ -1766,7 +1865,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 com.northcity.dialog.npc.CityRosterBatch1.ensureBatch1Installed(plugin, forceReinstall = true)
                 DialogueRegistry.loadAll(plugin)
                 NpcLifeManager.reload(plugin)
-                sender.sendMessage(Component.text("[NorthCity Roster] Cleaned legacy test NPCs & installed Batch 1 (10 Citizens + 3 Police Officers + 13 Dialogues + 13 Skins)!", NamedTextColor.GREEN))
+                sender.sendMessage(Component.text("[NorthCity Roster] Cleaned legacy test NPCs & installed Region 1 'Rustside' (10 Low-Budget + 2 Mid-Budget OG Kush Citizens + 3 Police Officers + 15 Dialogues & Skins)!", NamedTextColor.GREEN))
             }
             "list" -> {
                 val day = NpcLifeManager.currentInGameDay()
@@ -1895,7 +1994,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 "stash", "stashes" -> listOf("give", "add", "remove", "list", "paygive", "payadd", "payremove", "paylist").filter { it.startsWith(args[1], true) }.toMutableList()
                 "meetup", "meetups" -> listOf("add", "region", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "supplier", "suppliers" -> listOf("trust", "debt", "list").filter { it.startsWith(args[1], true) }.toMutableList()
-                "dealer", "dealers" -> listOf("spawn", "open", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
+                "dealer", "dealers" -> listOf("spawn", "open", "unlock", "testreferral", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "shop", "shops" -> listOf("spawn", "open", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "eco", "money" -> listOf("give", "take", "balance", "bankgive", "banktake", "bankset", "cashitem").filter { it.startsWith(args[1], true) }.toMutableList()
                 "catalog", "items", "shopitems" -> Schedule1Category.entries.map { it.id }.filter { it.startsWith(args[1], true) }.toMutableList()

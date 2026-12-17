@@ -2,6 +2,7 @@ package com.northcity.dialog.compat
 
 import com.northcity.dialog.phone.DayPeriod
 import com.northcity.dialog.phone.PhoneNotificationManager
+import com.northcity.dialog.phone.PlayerTimeManager
 import com.northcity.dialog.phone.SupplierManager
 import com.northcity.dialog.quest.ObjectiveManager
 import com.northcity.dialog.sales.DealerManager
@@ -15,7 +16,7 @@ class NorthCityPapiExpansion(private val plugin: Plugin) : PlaceholderExpansion(
 
     override fun getAuthor(): String = "NorthCity"
 
-    override fun getVersion(): String = "4.9.0"
+    override fun getVersion(): String = "5.1.0"
 
     override fun persist(): Boolean = true
 
@@ -24,20 +25,22 @@ class NorthCityPapiExpansion(private val plugin: Plugin) : PlaceholderExpansion(
         val player = offlinePlayer?.player
         val uuid = offlinePlayer?.uniqueId
 
-        // Global / World Time placeholders
         val world = player?.world ?: org.bukkit.Bukkit.getWorlds().firstOrNull()
         when (key) {
-            "time" -> return world?.let { DayPeriod.formatClock24(it.time) } ?: "06:00"
-            "time_12h" -> return world?.let { DayPeriod.formatClock12(it.time) } ?: "06:00 AM"
-            "day" -> return world?.let { (it.fullTime / 24_000L + 1L).toString() } ?: "1"
-            "period" -> return world?.let { DayPeriod.current(it.time).displayName } ?: "Morning"
-            "period_id" -> return world?.let { DayPeriod.current(it.time).id } ?: "morning"
+            "time" -> return if (uuid != null) PlayerTimeManager.formatClock24(uuid) else (world?.let { DayPeriod.formatClock24(it.time) } ?: "07:00")
+            "time_12h" -> return if (uuid != null) PlayerTimeManager.formatClock12(uuid) else (world?.let { DayPeriod.formatClock12(it.time) } ?: "07:00 AM")
+            "day" -> return if (uuid != null) PlayerTimeManager.getDay(uuid).toString() else (world?.let { (it.fullTime / 24_000L + 1L).toString() } ?: "1")
+            "day_time" -> return if (uuid != null) PlayerTimeManager.formatDayAndTime(uuid) else "D1 07:00"
+            "period" -> return if (uuid != null) PlayerTimeManager.getPeriod(uuid).displayName else (world?.let { DayPeriod.current(it.time).displayName } ?: "Morning")
+            "period_id" -> return if (uuid != null) PlayerTimeManager.getPeriod(uuid).id else (world?.let { DayPeriod.current(it.time).id } ?: "morning")
+            "time_frozen" -> return if (uuid != null) PlayerTimeManager.isFrozenForApartment(uuid).toString() else "false"
+            "needs_sleep" -> return if (uuid != null) PlayerTimeManager.needsSleep(uuid).toString() else "false"
+            "apartment_bought" -> return if (uuid != null) PlayerTimeManager.hasBoughtApartment(uuid).toString() else "false"
             "wg_region" -> return if (player != null) WorldGuardHook.primaryRegionName(player.location) else "Wilderness"
         }
 
         if (uuid == null) return ""
 
-        // Quest / Objective placeholders (Easy integration with Typewriter, Scoreboards & Menus!)
         val quest = ObjectiveManager.getQuest(uuid)
         when (key) {
             "quest_title" -> return quest?.title ?: "None"

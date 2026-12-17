@@ -30,7 +30,9 @@ import com.northcity.dialog.phone.MapAppManager
 import com.northcity.dialog.phone.MapShortcutCommand
 import com.northcity.dialog.phone.PhoneInventoryHider
 import com.northcity.dialog.phone.PhoneManager
+import com.northcity.dialog.phone.NpcNetworkManager
 import com.northcity.dialog.phone.PhoneNotificationManager
+import com.northcity.dialog.phone.PlayerTimeManager
 import com.northcity.dialog.phone.PhoneShortcutCommand
 import com.northcity.dialog.phone.ProductCatalogManager
 import com.northcity.dialog.phone.SupplierManager
@@ -64,6 +66,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         RankManager.load(this)
         ProductCatalogManager.load(this)
         PhoneNotificationManager.load(this)
+        NpcNetworkManager.load(this)
         MoneyHook.refreshHooks()
         WorldGuardHook.refresh()
 
@@ -87,6 +90,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         SupplierPaymentStashManager.register(this)
         CustomerOrderManager.register(this)
         MapAppManager.register(this)
+        PlayerTimeManager.register(this)
         PhoneInventoryHider.register(this)
         PhoneManager.register(this)
         AerialMapManager.register(this)
@@ -113,7 +117,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         getCommand("map")?.setExecutor(MapShortcutCommand())
 
         logger.info(
-            "NorthCityDialog v4.9.0 enabled! Shops: ${ShopManager.shopCount()} | Dealers: ${DealerManager.dealerCount()} (5-slot) | " +
+            "NorthCityDialog v5.1.0 enabled! Shops: ${ShopManager.shopCount()} | Dealers: ${DealerManager.dealerCount()} (5-slot) | " +
                 "Stashes: ${SupplierManager.stashCount()} | Meetups: ${SupplierManager.meetupSpotCount()} | " +
                 "DB: ${DatabaseManager.engineLabel()} | Vault: ${MoneyHook.isVaultConnected()} | FancyNpcs: ${FancyNpcsHook.isAvailable()} (hook=${FancyNpcsHook.isEventHooked()}) | WorldGuard: ${WorldGuardHook.isAvailable()} | PAPI: $papiRegistered"
         )
@@ -134,6 +138,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         NpcAmbientAiManager.shutdown()
         AerialMapManager.shutdown()
         PhoneInventoryHider.shutdown()
+        PlayerTimeManager.shutdown()
         PhoneManager.shutdown()
         MapAppManager.shutdown()
         CustomerOrderManager.shutdown()
@@ -148,6 +153,7 @@ class NorthCityDialogPlugin : JavaPlugin() {
         FarmingAutomationManager.shutdown()
         FarmingManager.shutdown()
         ObjectiveManager.shutdown()
+        NpcNetworkManager.save()
         PhoneNotificationManager.save()
         ProductCatalogManager.save()
         PropertyManager.shutdown()

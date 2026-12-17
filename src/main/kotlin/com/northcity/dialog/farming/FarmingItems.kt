@@ -437,7 +437,31 @@ object FarmingItems {
         3214 to "ui_btn_accept",
         3215 to "ui_btn_minus",
         3216 to "ui_btn_plus",
-        3218 to "ui_locked_slot"
+        3218 to "ui_locked_slot",
+        3220 to "head_dr_nadia",
+        3221 to "head_nurse_omar",
+        3222 to "head_mech_victor",
+        3223 to "head_chef_mateo",
+        3224 to "head_barista_chloe",
+        3225 to "head_banker_arthur",
+        3226 to "head_lawyer_sofia",
+        3227 to "head_courier_devon",
+        3228 to "head_janitor_hank",
+        3229 to "head_dj_zara",
+        3230 to "head_pawn_sal",
+        3231 to "head_foreman_elena",
+        3232 to "head_cop_dante",
+        3233 to "head_cop_claire",
+        3234 to "head_cop_raymond",
+        3235 to "head_albert",
+        3236 to "head_shirley",
+        3237 to "head_salvador",
+        3238 to "head_benji",
+        3239 to "head_molly",
+        3240 to "head_brad",
+        3241 to "head_jane",
+        3242 to "head_system",
+        3243 to "app_network"
     )
 
     @Suppress("DEPRECATION")

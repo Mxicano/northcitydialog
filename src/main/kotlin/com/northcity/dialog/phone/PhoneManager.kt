@@ -7,6 +7,7 @@ import com.northcity.dialog.economy.BankManager
 import com.northcity.dialog.farming.FarmingItems
 import com.northcity.dialog.farming.ProductRarity
 import com.northcity.dialog.gameplay.IntroManager
+import com.northcity.dialog.npc.NpcLifeManager
 import com.northcity.dialog.progression.RankManager
 import com.northcity.dialog.progression.RankUnlockMenuManager
 import com.northcity.dialog.sales.DealerManager
@@ -55,11 +56,12 @@ import kotlin.math.roundToInt
 enum class PhoneScreen {
     HOME,
     MESSAGES,
+    CHAT_THREAD,
     SCHEDULE_ORDER,
     PRODUCTS,
     DEALERS_LIST,
     DEALER_CUSTOMERS,
-    SUPPLIERS_LIST,
+    NETWORK,
     SUPPLIER_ORDER,
     SUPPLIER_DIRECT_MEETUP
 }
@@ -86,6 +88,8 @@ object PhoneManager : Listener {
     lateinit var phoneItemKey: NamespacedKey
         private set
     private val phoneClickMs = ConcurrentHashMap<UUID, Long>()
+    private val lastRenderedClock = ConcurrentHashMap<UUID, String>()
+    private var liveClockTask: org.bukkit.scheduler.BukkitTask? = null
 
     @Volatile
     private var registered = false
@@ -96,13 +100,94 @@ object PhoneManager : Listener {
         this.plugin = plugin
         this.phoneItemKey = NamespacedKey(plugin, "nc_smartphone")
         Bukkit.getPluginManager().registerEvents(this, plugin)
+
+        liveClockTask = Bukkit.getScheduler().runTaskTimer(plugin, Runnable {
+            tickLiveOpenPhones()
+        }, 20L, 20L)
     }
 
     fun shutdown() {
+        liveClockTask?.cancel()
+        liveClockTask = null
         phoneClickMs.clear()
+        lastRenderedClock.clear()
         if (registered) {
             HandlerList.unregisterAll(this)
             registered = false
+        }
+    }
+
+    private fun resolveHeaderClockLabel(player: Player): String {
+        val raw = com.northcity.dialog.compat.PlatformHooks.resolvePlaceholders(player, "%northcity_day_time%")
+        return if (raw.contains("%northcity_")) PlayerTimeManager.formatDayAndTime(player.uniqueId) else raw
+    }
+
+    private fun resolveClock24Label(player: Player): String {
+        val raw = com.northcity.dialog.compat.PlatformHooks.resolvePlaceholders(player, "%northcity_time%")
+        return if (raw.contains("%northcity_")) PlayerTimeManager.formatClock24(player.uniqueId) else raw
+    }
+
+    private fun buildLiveClockWidget(player: Player): ItemStack {
+        val uuid = player.uniqueId
+        val dayNum = PlayerTimeManager.getDay(uuid)
+        val tick = PlayerTimeManager.getTickOfDay(uuid)
+        val period = DayPeriod.current(tick)
+        val clock12 = DayPeriod.formatClock12(tick)
+        val clock24 = resolveClock24Label(player)
+        val frozen = PlayerTimeManager.isFrozenForApartment(uuid)
+        val sleepReq = PlayerTimeManager.needsSleep(uuid)
+
+        val subLine = when {
+            frozen -> "⏸ PAUSED — Buy an Apartment!"
+            sleepReq -> "⏰ 04:00 AM — Go Sleep in a Bed!"
+            else -> "${period.displayName} (${period.timeRange})"
+        }
+        val subCol = when {
+            frozen -> ACCENT
+            sleepReq -> RED
+            else -> period.color
+        }
+        val descLine = when {
+            frozen -> "Your personal clock starts once you buy your first apartment from the Landlord NPC or property door."
+            sleepReq -> "Day $dayNum has stopped at 04:00 AM. Sleep in your bed to wake up on Day ${dayNum + 1} at 07:00 AM!"
+            else -> "Your live personal North City clock (independent from other players). Day pauses at 04:00 AM until you sleep."
+        }
+        return appIcon(
+            cmd = 3206,
+            title = "Day $dayNum — $clock12",
+            sub = subLine,
+            subCol = subCol,
+            description = descLine,
+            footer = "Live 24h Clock: $clock24"
+        )
+    }
+
+    private fun tickLiveOpenPhones() {
+        val nowMs = System.currentTimeMillis()
+        for (player in Bukkit.getOnlinePlayers()) {
+            val uuid = player.uniqueId
+            val holder = player.openInventory.topInventory.holder as? PhoneMenuHolder
+            if (holder == null) {
+                lastRenderedClock.remove(uuid)
+                continue
+            }
+            val currentLabel = resolveHeaderClockLabel(player)
+            val prevLabel = lastRenderedClock[uuid]
+
+            if (holder.screen == PhoneScreen.HOME) {
+                holder.inv.setItem(PhoneUiHelper.slot(0, 4), buildLiveClockWidget(player))
+            }
+
+            if (prevLabel != null && prevLabel != currentLabel) {
+                val lastClick = phoneClickMs[uuid] ?: 0L
+                if (nowMs - lastClick >= 450L) {
+                    when (holder.screen) {
+                        PhoneScreen.HOME -> openHome(player, silent = true)
+                        PhoneScreen.MESSAGES -> openMessages(player)
+                        else -> lastRenderedClock[uuid] = currentLabel
+                    }
+                }
+            }
         }
     }
 
@@ -115,8 +200,8 @@ object PhoneManager : Listener {
                 title = "Smartphone",
                 subtitleText = "North City Mobile OS",
                 subtitleColor = BLUE,
-                description = "Right-click to open your Vertical Smartphone Apps (Map, Dealers, Bank, Messages, Rank, Products, Suppliers). Shift+Right-Click opens Aerial GPS Map.",
-                footer = "Shortcuts: /phone (P) | /map (M)"
+                description = "Right-click to open your Vertical Smartphone Apps (Messages SMS, Map, Bank, Products, Dealers, Rank & Connections Network). Shift+Right-Click opens Aerial GPS.",
+                footer = "Shortcuts: /phone | /map"
             )
             m.persistentDataContainer.set(phoneItemKey, PersistentDataType.BYTE, 1.toByte())
         }
@@ -161,83 +246,85 @@ object PhoneManager : Listener {
     }
 
     // ==========================================================
-    // 1. Vertical Portrait Phone Home Screen (54-slot Custom UI)
+    // 1. Vertical Portrait Phone Home Screen (Suppliers Removed — Now Inside Messages SMS!)
     // ==========================================================
-    fun openHome(player: Player) {
+    fun openHome(player: Player, silent: Boolean = false) {
         if (!DialogConfig.phone.enabled) return
         val holder = PhoneMenuHolder(PhoneScreen.HOME)
-        val time24 = DayPeriod.formatClock24(player.world.time)
-        val period = DayPeriod.current(player.world.time)
-        val dayNum = DayPeriod.dayNumber(player.world.fullTime)
+        val headerClock = resolveHeaderClockLabel(player)
+        lastRenderedClock[player.uniqueId] = headerClock
 
+        val headerCol = when {
+            PlayerTimeManager.needsSleep(player.uniqueId) -> RED
+            PlayerTimeManager.isFrozenForApartment(player.uniqueId) -> BLUE
+            else -> ACCENT
+        }
         val inv = Bukkit.createInventory(
             holder,
             54,
-            PhoneUiHelper.buildTitle(PhoneUiHelper.UI_HOME, "D$dayNum $time24", ACCENT)
+            PhoneUiHelper.buildTitle(PhoneUiHelper.UI_HOME, headerClock, headerCol)
         )
         holder.inv = inv
 
         val unread = PhoneNotificationManager.unreadCount(player.uniqueId)
         val listedCount = ProductCatalogManager.getListedProducts(player.uniqueId).size
         val hiredCount = DealerManager.hiredCount(player.uniqueId)
-        val clock12 = DayPeriod.formatClock12(player.world.time)
 
-        // Row 0 Center (0, 4): Live Time & Period Widget
+        inv.setItem(PhoneUiHelper.slot(0, 4), buildLiveClockWidget(player))
+
+        // Row 1: Messages SMS (1,2) | Map GPS (1,4) | Bank (1,6)
         inv.setItem(
-            PhoneUiHelper.slot(0, 4),
+            PhoneUiHelper.slot(1, 2),
             appIcon(
-                cmd = 3206,
-                title = "Day $dayNum — $clock12",
-                sub = "${period.displayName} (${period.timeRange})",
-                subCol = period.color,
-                description = "Live North City clock. Each day has 4 periods: Morning, Afternoon, Evening, and Late Night.",
-                footer = "24h Clock: $time24"
+                cmd = 3203,
+                title = if (unread > 0) "Messages ($unread New)" else "Messages",
+                sub = if (unread > 0) "$unread Unread SMS" else "Customers, Dealers & Suppliers",
+                subCol = if (unread > 0) GREEN else NamedTextColor.GRAY,
+                description = "Private SMS threads with every NPC & Supplier (Albert, Shirley, Salvador). Negotiate orders, order dead-drop supplies, or track meetups!"
             )
         )
-
-        // Row 1: Map (1,3) & Dealers (1,5)
         inv.setItem(
-            PhoneUiHelper.slot(1, 3),
+            PhoneUiHelper.slot(1, 4),
             appIcon(
                 cmd = 3201,
-                title = "Map",
-                sub = "North City Aerial GPS",
+                title = "Map & Smart GPS",
+                sub = "Road-Aware Satellite GPS",
                 subCol = BLUE,
-                description = "Lift above North City in live top-down satellite view, pan with WASD, pick any point, and follow GPS particles."
+                description = "Enter top-down satellite view or pick any city location for live obstacle-avoiding road GPS guidance."
             )
         )
-        inv.setItem(
-            PhoneUiHelper.slot(1, 5),
-            appIcon(
-                cmd = 3202,
-                title = "Dealers",
-                sub = "$hiredCount Hired Dealer(s)",
-                subCol = PURPLE,
-                description = "Check 5-slot stock & assign up to 10 unlocked customers per dealer remotely. Meet dealers in person to collect cash."
-            )
-        )
-
-        // Row 2: Bank (2,2) | Messages (2,4) | Rank (2,6)
         val bankBal = BankManager.getBankBalance(player.uniqueId)
         val bankStr = MoneyHook.formatCurrency(bankBal, DialogConfig.moneyHud.currencySymbol, false)
         inv.setItem(
-            PhoneUiHelper.slot(2, 2),
+            PhoneUiHelper.slot(1, 6),
             appIcon(
                 cmd = 3207,
                 title = "Bank & Laundering",
                 sub = "Bank: $bankStr",
                 subCol = BLUE,
-                description = "View your clean Bank balance, remaining weekly ATM deposit cap, and manage laundering front businesses."
+                description = "Check your Bank balance, remaining weekly ATM deposit cap, and manage laundering front businesses."
+            )
+        )
+
+        // Row 2: Products (2,2) | Dealers (2,4) | Rank (2,6)
+        inv.setItem(
+            PhoneUiHelper.slot(2, 2),
+            appIcon(
+                cmd = 3204,
+                title = "Products",
+                sub = "$listedCount Listed for Sale",
+                subCol = TextColor.color(0x7CD676),
+                description = "List products for sale so unlocked customers text you orders, and view discovered mix recipes."
             )
         )
         inv.setItem(
             PhoneUiHelper.slot(2, 4),
             appIcon(
-                cmd = 3203,
-                title = if (unread > 0) "Messages ($unread New)" else "Messages",
-                sub = if (unread > 0) "$unread Unread Notifications" else "All Caught Up",
-                subCol = if (unread > 0) GREEN else NamedTextColor.GRAY,
-                description = "Receive customer orders with preset quantities, negotiate prices within their budget, schedule meetups, or decline orders."
+                cmd = 3202,
+                title = "Dealers",
+                sub = "$hiredCount Hired Dealer(s)",
+                subCol = PURPLE,
+                description = "Manage hired Dealers (5 slots, up to 10 customers). Unlock new Dealers by earning trust with NPCs who know them!"
             )
         )
         val curRank = RankManager.getRank(player.uniqueId)
@@ -252,29 +339,30 @@ object PhoneManager : Listener {
                 title = "Rank: ${curRank.displayName}",
                 sub = "$curXp XP ($pct%) • $nextLine",
                 subCol = curRank.color,
-                description = "Click to inspect all items, dealers & businesses unlocked at ${curRank.displayName}!"
+                description = "Click to view items, equipment & businesses unlocked at ${curRank.displayName}."
             )
         )
 
-        // Row 3: Products (3,3) & Suppliers (3,5)
+        // Row 3 Center (3, 4): Contacts App (Next Sample Targets + Mind-Map + Dealer & Supplier Referrals!)
+        val unlockedCount = CustomerOrderManager.unlockedCustomersOf(player.uniqueId).size
+        val allCustList = CustomerOrderManager.allCustomers()
+        val readyToSampleCount = allCustList.count {
+            !CustomerOrderManager.isCustomerUnlocked(player.uniqueId, it.id) &&
+                NpcNetworkManager.canOfferSample(player.uniqueId, it.id)
+        }
+        val subText = if (readyToSampleCount > 0) {
+            "$readyToSampleCount Ready for Sample! ($unlockedCount/${allCustList.size})"
+        } else {
+            "$unlockedCount/${allCustList.size} Unlocked"
+        }
         inv.setItem(
-            PhoneUiHelper.slot(3, 3),
+            PhoneUiHelper.slot(3, 4),
             appIcon(
-                cmd = 3204,
-                title = "Products",
-                sub = "$listedCount Listed for Sale",
-                subCol = TextColor.color(0x7CD676),
-                description = "List products for sale so unlocked customers send orders, and browse custom mix recipes."
-            )
-        )
-        inv.setItem(
-            PhoneUiHelper.slot(3, 5),
-            appIcon(
-                cmd = 3205,
-                title = "Suppliers",
-                sub = "Dead Drops & Credit",
-                subCol = ACCENT,
-                description = "Order seeds & precursors on credit to dead-drop stashes, pay debt in supplier payment stashes, and unlock meetups above 90% trust."
+                cmd = PhoneUiHelper.CMD_APP_NETWORK,
+                title = "Contacts",
+                sub = subText,
+                subCol = if (readyToSampleCount > 0) ACCENT else PURPLE,
+                description = "Check who is NEXT to give a Free Sample to, view your Trust levels, and track Dealer & Supplier referrals!"
             )
         )
 
@@ -283,57 +371,66 @@ object PhoneManager : Listener {
 
         PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
-        playClick(player, 1.25f)
+        if (!silent) playClick(player, 1.25f)
     }
 
     // ==========================================================
-    // 2. Vertical Messages & Notifications App (54-slot Custom UI)
+    // 2. Unified SMS Messages App (1 Deduplicated Head per NPC + Suppliers Included!)
     // ==========================================================
     fun openMessages(player: Player) {
         val holder = PhoneMenuHolder(PhoneScreen.MESSAGES)
-        val clock = DayPeriod.formatClock24(player.world.time)
+        val clock = resolveClock24Label(player)
+        lastRenderedClock[player.uniqueId] = resolveHeaderClockLabel(player)
         val inv = Bukkit.createInventory(
             holder,
             54,
-            PhoneUiHelper.buildTitle(PhoneUiHelper.UI_MESSAGES, "Messages $clock", GREEN)
+            PhoneUiHelper.buildTitle(PhoneUiHelper.UI_MESSAGES, "SMS $clock", GREEN)
         )
         holder.inv = inv
 
-        val notifs = PhoneNotificationManager.getAll(player.uniqueId)
-        for ((idx, n) in notifs.take(PhoneUiHelper.GRID_20_SLOTS.size).withIndex()) {
+        val threads = PhoneNotificationManager.getContactThreads(player.uniqueId)
+        for ((idx, thread) in threads.take(PhoneUiHelper.GRID_20_SLOTS.size).withIndex()) {
             val slot = PhoneUiHelper.GRID_20_SLOTS[idx]
-            val mat = when (n.kind) {
-                NotificationKind.CUSTOMER_ORDER -> Material.EMERALD
-                NotificationKind.DEALER_OUT_OF_STOCK -> Material.REDSTONE
-                NotificationKind.STASH_DROP -> Material.BARREL
-                NotificationKind.SUPPLIER_MEETUP -> Material.ENDER_PEARL
-                NotificationKind.INFO -> Material.PAPER
+            val latest = thread.latestMessage
+            val unreadTag = when {
+                thread.unreadCount > 0 -> "[${thread.unreadCount} NEW]"
+                thread.isPinnedSupplier -> "Supplier Contact"
+                else -> "Read"
             }
-            val badge = if (!n.read) "[NEW] ${n.kind.label}" else n.kind.label
-            val footer = when (n.kind) {
-                NotificationKind.CUSTOMER_ORDER -> "L-Click: Negotiate & Schedule | R-Click: Decline Order"
-                else -> "L-Click: Mark Read | R-Click: Delete"
+            val subCol = when {
+                thread.unreadCount > 0 -> GREEN
+                thread.isPinnedSupplier -> ACCENT
+                else -> NamedTextColor.GRAY
             }
-            val item = ItemStack(mat, 1).apply {
-                editMeta { m ->
-                    FarmingItems.applySchedule1Tooltip(
-                        meta = m,
-                        title = "${n.sender}: ${n.title}",
-                        subtitleText = badge,
-                        subtitleColor = n.kind.color,
-                        description = n.body,
-                        footer = footer
-                    )
-                }
+            val preview = if (latest != null) {
+                "${latest.title}: ${latest.body}"
+            } else if (thread.contactId.startsWith("supplier:")) {
+                val sid = thread.contactId.removePrefix("supplier:")
+                val trust = SupplierManager.getTrust(player.uniqueId, sid)
+                val debt = SupplierPaymentStashManager.getDebt(player.uniqueId, sid)
+                val sym = DialogConfig.moneyHud.currencySymbol
+                "Tap to message ${thread.displayName} — order dead-drop supplies on credit (Trust: $trust%, Debt: ${MoneyHook.formatCurrency(debt, sym, false)})."
+            } else {
+                "No messages yet."
             }
-            inv.setItem(slot, item)
-            holder.slotActionMap[slot] = n.id
+
+            val badgeTitle = if (thread.unreadCount > 0) "${thread.displayName} (${thread.unreadCount})" else thread.displayName
+            val headItem = PhoneUiHelper.characterHead(
+                rawIdOrContact = thread.contactId,
+                title = badgeTitle,
+                sub = "$unreadTag • ${thread.messages.size} msg(s)",
+                subCol = subCol,
+                desc = preview,
+                footer = "Click to Open Private SMS Chat"
+            )
+            inv.setItem(slot, headItem)
+            holder.slotActionMap[slot] = "chat:${thread.contactId}"
         }
 
         inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Phone Home"))
         inv.setItem(
             PhoneUiHelper.slot(5, 4),
-            PhoneUiHelper.acceptButton("Mark All Read", "Inbox Action", "Clears the unread badge on all notifications.")
+            PhoneUiHelper.acceptButton("Mark All Read", "SMS Inbox", "Clears all unread message badges across every contact.")
         )
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
 
@@ -342,7 +439,467 @@ object PhoneManager : Listener {
     }
 
     // ==========================================================
-    // 3. Vertical Negotiate Price & Schedule Order Screen (with Budget Guard + Decline Order!)
+    // 2B. Private SMS Chat Page (Per-NPC / Per-Supplier / Per-Dealer Conversation!)
+    // ==========================================================
+    fun openChatThread(player: Player, contactId: String) {
+        val thread = PhoneNotificationManager.getThread(player.uniqueId, contactId)
+        if (thread == null) {
+            openMessages(player)
+            return
+        }
+        PhoneNotificationManager.markThreadRead(player.uniqueId, contactId)
+
+        val holder = PhoneMenuHolder(PhoneScreen.CHAT_THREAD, contextId = contactId)
+        val inv = Bukkit.createInventory(
+            holder,
+            54,
+            PhoneUiHelper.buildTitle(PhoneUiHelper.UI_CHAT, thread.displayName, GREEN)
+        )
+        holder.inv = inv
+
+        val sym = DialogConfig.moneyHud.currencySymbol
+
+        // Row 0 Center (0,4): Contact Profile Header with Character Head!
+        val headerDesc = when {
+            contactId.startsWith("supplier:") -> {
+                val sid = contactId.removePrefix("supplier:")
+                val sup = SupplierManager.getSupplier(sid)
+                val trust = SupplierManager.getTrust(player.uniqueId, sid)
+                val debt = SupplierPaymentStashManager.getDebt(player.uniqueId, sid)
+                val lim = SupplierPaymentStashManager.getCreditLimit(player.uniqueId, sid)
+                "${sup?.subtitle ?: "Supplier"} | Trust: $trust% | Credit Debt: ${MoneyHook.formatCurrency(debt, sym, false)} / ${MoneyHook.formatCurrency(lim, sym, false)}."
+            }
+            contactId.startsWith("customer:") -> {
+                val cid = contactId.removePrefix("customer:")
+                val cust = CustomerOrderManager.getCustomer(cid)
+                val trust = NpcLifeManager.getTrust(player.uniqueId, cid)
+                val dRefs = NpcNetworkManager.getDealerReferralsForNpc(cid)
+                val sRefs = NpcNetworkManager.getSupplierReferralsForNpc(cid)
+                val refParts = mutableListOf<String>()
+                for (r in dRefs) {
+                    val dName = DealerManager.getDealer(r.dealerId)?.name ?: r.dealerId
+                    refParts.add("Dealer $dName ($trust/${r.requiredTrust})")
+                }
+                for (r in sRefs) {
+                    val sName = SupplierManager.getSupplier(r.supplierId)?.name ?: r.supplierId
+                    refParts.add("Supplier $sName ($trust/${r.requiredTrust})")
+                }
+                val refNote = if (refParts.isNotEmpty()) " | Referrals: ${refParts.joinToString(", ")}" else ""
+                "${cust?.district ?: "Rustside"} (${cust?.status?.displayName ?: "LOW"}) | Trust: $trust$refNote."
+            }
+            contactId.startsWith("dealer:") -> {
+                val did = contactId.removePrefix("dealer:")
+                val st = DealerManager.getOrCreateState(did, player.uniqueId)
+                if (st.hired) "Hired Dealer • Stock: ${st.stock.size}/5 | Customers: ${st.assignedCustomers.size}/10 | Cash: ${MoneyHook.formatCurrency(st.pendingCash, sym, false)}."
+                else "Street Dealer • Earn trust with their connected contacts to unlock hiring."
+            }
+            else -> "North City Private SMS Conversation."
+        }
+        inv.setItem(
+            PhoneUiHelper.slot(0, 4),
+            PhoneUiHelper.characterHead(
+                rawIdOrContact = contactId,
+                title = thread.displayName,
+                sub = "Private SMS • ${thread.messages.size} message(s)",
+                subCol = GREEN,
+                desc = headerDesc
+            )
+        )
+
+        // Rows 1 & 2 (10 slots): Recent Private Chat Messages (Newest -> Older)
+        val chatSlots = (1..2).flatMap { r -> (2..6).map { c -> PhoneUiHelper.slot(r, c) } }
+        if (thread.messages.isEmpty()) {
+            val emptyCard = ItemStack(Material.PAPER, 1).apply {
+                editMeta { m ->
+                    FarmingItems.applySchedule1Tooltip(
+                        m,
+                        "Start Conversation",
+                        "No messages yet",
+                        NamedTextColor.GRAY,
+                        "Use the action buttons below to place a dead-drop order or message ${thread.displayName}."
+                    )
+                }
+            }
+            inv.setItem(PhoneUiHelper.slot(1, 4), emptyCard)
+        } else {
+            for ((idx, msg) in thread.messages.take(chatSlots.size).withIndex()) {
+                val slot = chatSlots[idx]
+                val mat = when {
+                    msg.kind == NotificationKind.CUSTOMER_ORDER -> Material.EMERALD
+                    msg.kind == NotificationKind.STASH_DROP -> Material.BARREL
+                    msg.kind == NotificationKind.SUPPLIER_MEETUP -> Material.ENDER_PEARL
+                    idx == 0 -> Material.LIME_DYE
+                    else -> Material.PAPER
+                }
+                val ageMins = ((System.currentTimeMillis() - msg.createdAtMs) / 60_000L).coerceAtLeast(0L)
+                val ageLbl = if (ageMins == 0L) "Just now" else "${ageMins}m ago"
+                val card = ItemStack(mat, 1).apply {
+                    editMeta { m ->
+                        FarmingItems.applySchedule1Tooltip(
+                            meta = m,
+                            title = if (idx == 0) "★ ${msg.title}" else msg.title,
+                            subtitleText = "${msg.kind.label} • $ageLbl",
+                            subtitleColor = msg.kind.color,
+                            description = msg.body
+                        )
+                    }
+                }
+                inv.setItem(slot, card)
+            }
+        }
+
+        // Row 3 (3,2 | 3,4 | 3,6): Context-Aware Private SMS Actions!
+        when {
+            contactId.startsWith("supplier:") -> {
+                val sid = contactId.removePrefix("supplier:")
+                val trust = SupplierManager.getTrust(player.uniqueId, sid)
+                val debt = SupplierPaymentStashManager.getDebt(player.uniqueId, sid)
+                val rem = SupplierPaymentStashManager.getRemainingCredit(player.uniqueId, sid)
+
+                inv.setItem(
+                    PhoneUiHelper.slot(3, 2),
+                    PhoneUiHelper.acceptButton(
+                        "Order Dead-Drop Supplies",
+                        "Open ${thread.displayName}'s Catalog",
+                        "Order seeds or precursors on credit delivered straight to a hidden city Wall Stash."
+                    )
+                )
+                holder.slotActionMap[PhoneUiHelper.slot(3, 2)] = "sup_order:$sid"
+
+                val paySpot = SupplierPaymentStashManager.getPayStashesFor(sid).firstOrNull()
+                val payHint = if (paySpot != null) "Click to GPS to '${paySpot.label}' (X:${paySpot.x}, Z:${paySpot.z}) to pay off debt!" else "No Payment Stash placed yet."
+                val debtCard = Schedule1Catalog.createItem("cash_bundle", 1) ?: ItemStack(Material.GOLD_INGOT, 1)
+                debtCard.editMeta { m ->
+                    FarmingItems.applySchedule1Tooltip(
+                        m,
+                        "Credit & Debt",
+                        "Debt: ${MoneyHook.formatCurrency(debt, sym, false)} | Left: ${MoneyHook.formatCurrency(rem, sym, false)}",
+                        if (debt > 0.01) ACCENT else GREEN,
+                        payHint
+                    )
+                }
+                inv.setItem(PhoneUiHelper.slot(3, 4), debtCard)
+                if (paySpot != null) {
+                    holder.slotActionMap[PhoneUiHelper.slot(3, 4)] = "gps_paystash:$sid"
+                }
+
+                val meetUnlocked = trust > 90
+                val meetBtn = ItemStack(if (meetUnlocked) Material.ENDER_PEARL else Material.GRAY_DYE, 1).apply {
+                    editMeta { m ->
+                        FarmingItems.applySchedule1Tooltip(
+                            m,
+                            "Meet Face-to-Face (-10%)",
+                            if (meetUnlocked) "UNLOCKED (Trust: $trust%)" else "Need >90% Trust ($trust%)",
+                            if (meetUnlocked) GREEN else RED,
+                            if (meetUnlocked) "Text ${thread.displayName} to meet face-to-face at a random meetup spot with 10% off!" else "Keep ordering via dead drops until Trust exceeds 90%."
+                        )
+                    }
+                }
+                inv.setItem(PhoneUiHelper.slot(3, 6), meetBtn)
+                holder.slotActionMap[PhoneUiHelper.slot(3, 6)] = "sup_meetup:$sid"
+            }
+
+            contactId.startsWith("customer:") -> {
+                val cid = contactId.removePrefix("customer:")
+                val activeOrders = CustomerOrderManager.getActiveOrders(player.uniqueId)
+                    .filter { it.customerId.equals(cid, ignoreCase = true) }
+                val pending = activeOrders.firstOrNull { it.state == OrderState.PENDING_SCHEDULE }
+                val scheduled = activeOrders.firstOrNull { it.state == OrderState.SCHEDULED }
+
+                if (pending != null) {
+                    inv.setItem(
+                        PhoneUiHelper.slot(3, 2),
+                        PhoneUiHelper.acceptButton(
+                            "Negotiate & Schedule",
+                            "${pending.quantity}x ${pending.productName} (${MoneyHook.formatCurrency(pending.offerCash, sym, false)})",
+                            "Haggle the price within ${thread.displayName}'s budget and choose an exact meetup hour!"
+                        )
+                    )
+                    holder.slotActionMap[PhoneUiHelper.slot(3, 2)] = "open_sched:${pending.orderId}"
+
+                    inv.setItem(
+                        PhoneUiHelper.slot(3, 6),
+                        PhoneUiHelper.declineButton(
+                            "Decline Order",
+                            "Turn down ${thread.displayName}'s order for ${pending.quantity}x ${pending.productName}."
+                        )
+                    )
+                    holder.slotActionMap[PhoneUiHelper.slot(3, 6)] = "decline_ord:${pending.orderId}"
+                } else if (scheduled != null) {
+                    val timeStr = if (scheduled.targetMeetupTick >= 0L) DayPeriod.formatClock12(scheduled.targetMeetupTick) else (scheduled.scheduledPeriod?.displayName ?: "Today")
+                    inv.setItem(
+                        PhoneUiHelper.slot(3, 2),
+                        ItemStack(Material.COMPASS, 1).apply {
+                            editMeta { m ->
+                                FarmingItems.applySchedule1Tooltip(
+                                    m,
+                                    "Smart GPS to Meetup",
+                                    "${scheduled.meetupLabel} @ $timeStr",
+                                    BLUE,
+                                    "Deliver ${scheduled.quantity}x ${scheduled.productName} for ${MoneyHook.formatCurrency(scheduled.askingPrice, sym, false)}. Click to launch Road GPS!"
+                                )
+                            }
+                        }
+                    )
+                    holder.slotActionMap[PhoneUiHelper.slot(3, 2)] = "gps_order:${scheduled.orderId}"
+                } else {
+                    val cust = CustomerOrderManager.getCustomer(cid)
+                    val loc = cust?.let { CustomerOrderManager.getCustomerOriginLocation(it, player.world.name) }
+                    if (loc != null) {
+                        inv.setItem(
+                            PhoneUiHelper.slot(3, 4),
+                            ItemStack(Material.COMPASS, 1).apply {
+                                editMeta { m ->
+                                    FarmingItems.applySchedule1Tooltip(
+                                        m,
+                                        "Find ${thread.displayName} (GPS)",
+                                        "Region: ${cust.district}",
+                                        BLUE,
+                                        "Start Smart Road GPS to ${thread.displayName}'s last known location."
+                                    )
+                                }
+                            }
+                        )
+                        holder.slotActionMap[PhoneUiHelper.slot(3, 4)] = "gps_cust:$cid"
+                    }
+                }
+            }
+
+            contactId.startsWith("dealer:") -> {
+                val did = contactId.removePrefix("dealer:")
+                val st = DealerManager.getOrCreateState(did, player.uniqueId)
+                if (st.hired) {
+                    inv.setItem(
+                        PhoneUiHelper.slot(3, 2),
+                        PhoneUiHelper.acceptButton(
+                            "Assign Customers (${st.assignedCustomers.size}/10)",
+                            "Dealer Roster",
+                            "Assign or unassign your unlocked customers to ${thread.displayName}."
+                        )
+                    )
+                    holder.slotActionMap[PhoneUiHelper.slot(3, 2)] = "dealer_assign:$did"
+                }
+                val spawned = DealerManager.allSpawnedNpcs().firstOrNull { it.dealerId.equals(did, true) }
+                if (spawned != null) {
+                    inv.setItem(
+                        PhoneUiHelper.slot(3, 4),
+                        ItemStack(Material.COMPASS, 1).apply {
+                            editMeta { m ->
+                                FarmingItems.applySchedule1Tooltip(
+                                    m,
+                                    "Smart GPS to ${thread.displayName}",
+                                    "Collect Cash / Restock",
+                                    BLUE,
+                                    "Starts Road GPS straight to ${thread.displayName}'s hangout spot."
+                                )
+                            }
+                        }
+                    )
+                    holder.slotActionMap[PhoneUiHelper.slot(3, 4)] = "gps_dealer:$did"
+                }
+            }
+        }
+
+        // Row 5 Dock: Back to Messages (5,2) | Clear Thread (5,4) | Close (5,6)
+        inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Messages"))
+        inv.setItem(
+            PhoneUiHelper.slot(5, 4),
+            PhoneUiHelper.declineButton("Clear History", "Clears older SMS messages from ${thread.displayName}'s chat.")
+        )
+        holder.slotActionMap[PhoneUiHelper.slot(5, 4)] = "clear_thread:$contactId"
+        inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+
+        PhoneInventoryHider.hideForPhone(player)
+        player.openInventory(inv)
+    }
+
+    // ==========================================================
+    // 2C. Mind-Map Contacts Network Screen (Visualizing NPC Connections & Dealer Referrals!)
+    // ==========================================================
+    fun openNetworkMindMap(player: Player) {
+        val holder = PhoneMenuHolder(PhoneScreen.NETWORK)
+        val inv = Bukkit.createInventory(
+            holder,
+            54,
+            PhoneUiHelper.buildTitle(PhoneUiHelper.UI_DEALERS, "Contacts", PURPLE)
+        )
+        holder.inv = inv
+
+        val uuid = player.uniqueId
+        val allCust = CustomerOrderManager.allCustomers()
+
+        // Sort so `NEXT (Ready for Sample)` appears FIRST -> then `Unlocked` -> then `Locked`!
+        val orderedCust = allCust.sortedWith(
+            compareBy<CustomerProfile> { c ->
+                when {
+                    !CustomerOrderManager.isCustomerUnlocked(uuid, c.id) && NpcNetworkManager.canOfferSample(uuid, c.id) -> 0
+                    CustomerOrderManager.isCustomerUnlocked(uuid, c.id) -> 1
+                    else -> 2
+                }
+            }
+        )
+
+        // Slots 0..11 (Row 0, Row 1, Row 2 cols 2..3): All 12 Region 1 Customers!
+        val custSlots = PhoneUiHelper.GRID_20_SLOTS.take(12)
+        for ((idx, cust) in orderedCust.take(12).withIndex()) {
+            val slot = custSlots[idx]
+            val unlocked = CustomerOrderManager.isCustomerUnlocked(uuid, cust.id)
+            val canSample = NpcNetworkManager.canOfferSample(uuid, cust.id)
+            val trust = NpcLifeManager.getTrust(uuid, cust.id)
+            val dealerRefs = NpcNetworkManager.getDealerReferralsForNpc(cust.id)
+            val supRefs = NpcNetworkManager.getSupplierReferralsForNpc(cust.id)
+
+            val statusLabel = when {
+                !unlocked && canSample -> "★ NEXT — Offer Free Sample!"
+                unlocked -> "✔ UNLOCKED (Trust: $trust)"
+                else -> {
+                    val reqNames = NpcNetworkManager.getMissingIntroducers(uuid, cust.id).joinToString(" or ") { it.name }
+                    "🔒 LOCKED (Unlock $reqNames first)"
+                }
+            }
+            val statusCol = when {
+                !unlocked && canSample -> ACCENT
+                unlocked -> GREEN
+                else -> RED
+            }
+
+            val descParts = mutableListOf<String>()
+            descParts.add("${cust.district} (${cust.status.displayName}, Max $${cust.maxBudget.toInt()})")
+            descParts.add("Likes: ${cust.favoriteStrain.displayName} (${cust.preferredEffects.joinToString(", ")})")
+            for (r in dealerRefs) {
+                val dName = DealerManager.getDealer(r.dealerId)?.name ?: r.dealerId
+                val dOk = NpcNetworkManager.isDealerUnlocked(uuid, r.dealerId)
+                descParts.add(if (dOk) "Dealer Referral: $dName (✔)" else "Refers Dealer $dName at Trust ${r.requiredTrust} (Now: $trust)")
+            }
+            for (r in supRefs) {
+                val sName = SupplierManager.getSupplier(r.supplierId)?.name ?: r.supplierId
+                val sOk = NpcNetworkManager.isSupplierUnlocked(uuid, r.supplierId)
+                descParts.add(if (sOk) "Supplier Referral: $sName (✔)" else "Refers Supplier $sName at Trust ${r.requiredTrust} (Now: $trust)")
+            }
+
+            val head = PhoneUiHelper.characterHead(
+                rawIdOrContact = "customer:${cust.id}",
+                title = if (!unlocked && canSample) "★ ${cust.name}" else cust.name,
+                sub = statusLabel,
+                subCol = statusCol,
+                desc = descParts.joinToString(". ") + ".",
+                footer = if (unlocked) "Click: Open Private SMS" else "Click: Smart GPS to ${cust.name}"
+            )
+            inv.setItem(slot, head)
+            holder.slotActionMap[slot] = if (unlocked) "net_chat:customer:${cust.id}" else "net_gps:${cust.id}"
+        }
+
+        // Row 2 cols 4..6 (3 slots): The 3 Suppliers (Albert starter + Shirley & Salvador via Trust Referrals!)
+        val supSlots = listOf(
+            PhoneUiHelper.slot(2, 4),
+            PhoneUiHelper.slot(2, 5),
+            PhoneUiHelper.slot(2, 6)
+        )
+        for ((i, sup) in SupplierManager.allSuppliers().take(3).withIndex()) {
+            val unlocked = NpcNetworkManager.isSupplierUnlocked(uuid, sup.id)
+            val sTrust = SupplierManager.getTrust(uuid, sup.id)
+            val rule = NpcNetworkManager.getSupplierRule(sup.id)
+            val prog = NpcNetworkManager.evaluateSupplierProgress(uuid, sup.id)
+            val friends = rule?.connectorNpcIds?.mapNotNull { CustomerOrderManager.getCustomer(it)?.name }?.joinToString(", ") ?: "Starter"
+
+            val sub = if (unlocked) {
+                "✔ SUPPLIER (Trust: $sTrust%)"
+            } else if (prog.allConditionsMet()) {
+                "★ READY — Deliver Order to $friends!"
+            } else {
+                "🔒 Friends ${prog.trustedCount}/${prog.requiredTrustedCount} | Deals ${prog.completedDeals}/${prog.requiredDeals}"
+            }
+            val subCol = when {
+                unlocked -> GREEN
+                prog.allConditionsMet() -> ACCENT
+                else -> RED
+            }
+            val desc = if (unlocked) {
+                "${sup.subtitle}. Tap to open Private SMS chat and order dead-drop supplies!"
+            } else {
+                "Needs ${prog.requiredTrustedCount} friend(s) at Trust ${prog.requiredTrust}+ ($friends), ${prog.requiredDeals} deals, Rank ${prog.requiredRank.displayName}. Then hand over an order for an in-person referral!"
+            }
+            val head = PhoneUiHelper.characterHead(
+                rawIdOrContact = "supplier:${sup.id}",
+                title = "Supplier: ${sup.name}",
+                sub = sub,
+                subCol = subCol,
+                desc = desc,
+                footer = if (unlocked) "Click: Open Supplier SMS" else "Locked until recommended!"
+            )
+            inv.setItem(supSlots[i], head)
+            if (unlocked) {
+                holder.slotActionMap[supSlots[i]] = "net_chat:supplier:${sup.id}"
+            }
+        }
+
+        // Row 3 cols 2..5 (4 slots): The 4 Dealers (All via Trust Referrals!)
+        val dealerSlots = listOf(
+            PhoneUiHelper.slot(3, 2),
+            PhoneUiHelper.slot(3, 3),
+            PhoneUiHelper.slot(3, 4),
+            PhoneUiHelper.slot(3, 5)
+        )
+        for ((i, did) in DealerManager.dealerIds().take(4).withIndex()) {
+            val def = DealerManager.getDealer(did) ?: continue
+            val st = DealerManager.getOrCreateState(did, uuid)
+            val unlocked = NpcNetworkManager.isDealerUnlocked(uuid, did)
+            val rule = NpcNetworkManager.getDealerRule(did)
+            val prog = NpcNetworkManager.evaluateDealerProgress(uuid, did)
+            val friends = rule?.connectorNpcIds?.mapNotNull { CustomerOrderManager.getCustomer(it)?.name }?.joinToString(", ") ?: "Locals"
+
+            val sub = when {
+                st.hired -> "✔ DEALER HIRED (${st.assignedCustomers.size}/10)"
+                unlocked -> "★ REFERRED — Ready to Hire!"
+                prog.allConditionsMet() -> "★ READY — Deliver Order to $friends!"
+                else -> "🔒 Friends ${prog.trustedCount}/${prog.requiredTrustedCount} | Deals ${prog.completedDeals}/${prog.requiredDeals}"
+            }
+            val subCol = when {
+                st.hired -> GREEN
+                unlocked || prog.allConditionsMet() -> ACCENT
+                else -> RED
+            }
+            val item = PhoneUiHelper.characterHead(
+                rawIdOrContact = "dealer:$did",
+                title = "Dealer: ${def.name}",
+                sub = sub,
+                subCol = subCol,
+                desc = if (unlocked) {
+                    "You've been recommended! Meet ${def.name} in ${def.subtitle} to hire or manage stock."
+                } else {
+                    "Needs ${prog.requiredTrustedCount} friend(s) at Trust ${prog.requiredTrust}+ ($friends), ${prog.requiredDeals} deals, Rank ${prog.requiredRank.displayName}. Deliver an order to one of them for an in-person referral dialog!"
+                }
+            )
+            inv.setItem(dealerSlots[i], item)
+            if (unlocked || st.hired) {
+                holder.slotActionMap[dealerSlots[i]] = "net_chat:dealer:$did"
+            }
+        }
+
+        // Row 3 col 6: Contacts Legend / Progress Summary
+        val readyCnt = allCust.count { !CustomerOrderManager.isCustomerUnlocked(uuid, it.id) && NpcNetworkManager.canOfferSample(uuid, it.id) }
+        val legend = ItemStack(Material.BOOK, 1).apply {
+            editMeta { m ->
+                FarmingItems.applySchedule1Tooltip(
+                    m,
+                    "How Contacts Work",
+                    "$readyCnt Ready for Free Sample",
+                    ACCENT,
+                    "★ Gold = Next NPC ready for a Free Sample (click for GPS). Unlocking NPCs silently opens connected neighbors. Build Trust with NPCs to get Dealer & Supplier referrals!"
+                )
+            }
+        }
+        inv.setItem(PhoneUiHelper.slot(3, 6), legend)
+
+        inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Phone Home"))
+        inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+
+        PhoneInventoryHider.hideForPhone(player)
+        player.openInventory(inv)
+    }
+
+    // ==========================================================
+    // 3. Vertical Negotiate Price & Schedule Order Screen
     // ==========================================================
     fun openScheduleOrder(player: Player, orderId: String) {
         val ord = CustomerOrderManager.getOrder(orderId)
@@ -373,41 +930,30 @@ object PhoneManager : Listener {
         }
         val unitLbl = if (ord.isJar) "Jar(s)" else "Baggie(s)"
 
-        val targetTick = CustomerOrderManager.getOrInitTargetTick(player.world.time, ord)
+        val targetTick = CustomerOrderManager.getOrInitTargetTick(PlayerTimeManager.getTickOfDay(player.uniqueId), ord)
         val targetClock = DayPeriod.formatClock12(targetTick)
         val targetPeriod = DayPeriod.current(targetTick)
         val walkPreview = CustomerOrderManager.previewWalkInfo(player, ord)
 
-        // Row 0 Center (0, 4): Customer Order Card (Preset Quantity + Living Status + Exact Hour & Walk ETA!)
-        val summary = ItemStack(Material.EMERALD, 1).apply {
-            editMeta { m ->
-                val riskNote = if (overBudget) "⚠ WAY TOO HIGH (Will Refuse!)" else "Accept Odds: $chance%"
-                FarmingItems.applySchedule1Tooltip(
-                    meta = m,
-                    title = "${ord.customerName} (${ord.customerStatus.displayName})",
-                    subtitleText = "Wants: ${ord.quantity}x ${ord.productName} $unitLbl",
-                    subtitleColor = ord.customerStatus.color,
-                    description = "Offer: $baseStr | Your Ask: $askStr ($riskNote). NPC will walk on foot from their workplace/region to arrive on time!",
-                    footer = walkPreview
-                )
-            }
-        }
+        // Row 0 Center (0, 4): Customer Head + Order Card!
+        val riskNote = if (overBudget) "⚠ WAY TOO HIGH (Will Refuse!)" else "Accept Odds: $chance%"
+        val summary = PhoneUiHelper.characterHead(
+            rawIdOrContact = "customer:${ord.customerId}",
+            title = "${ord.customerName} (${ord.customerStatus.displayName})",
+            sub = "Wants: ${ord.quantity}x ${ord.productName} $unitLbl",
+            subCol = ord.customerStatus.color,
+            desc = "Offer: $baseStr | Your Ask: $askStr ($riskNote). NPC will walk on foot to arrive on time!",
+            footer = walkPreview
+        )
         inv.setItem(PhoneUiHelper.slot(0, 4), summary)
 
-        // Row 1 & Row 2: Price Haggle Controls (-100 / -50 / -10 | Live Price | +10 / +50 / +100) + Exact Hour (-1h / +1h)
+        // Row 1 & Row 2: Price Haggle Controls + Exact Hour (-1h / +1h)
         inv.setItem(PhoneUiHelper.slot(1, 2), PhoneUiHelper.minusButton("-${sym}100", "Decrease asking price by ${sym}100."))
         inv.setItem(PhoneUiHelper.slot(1, 3), PhoneUiHelper.minusButton("-${sym}50", "Decrease asking price by ${sym}50."))
         inv.setItem(PhoneUiHelper.slot(2, 3), PhoneUiHelper.minusButton("-${sym}10", "Decrease asking price by ${sym}10."))
-
         inv.setItem(
             PhoneUiHelper.slot(2, 2),
-            PhoneUiHelper.uiButton(
-                PhoneUiHelper.CMD_MINUS,
-                "-1 Hour ($targetClock)",
-                "Meetup Time (${targetPeriod.displayName})",
-                targetPeriod.color,
-                "Move exact meetup time 1 hour earlier (cannot pick a past hour today)."
-            )
+            PhoneUiHelper.uiButton(PhoneUiHelper.CMD_MINUS, "-1 Hour ($targetClock)", "Meetup Time (${targetPeriod.displayName})", targetPeriod.color, "Move exact meetup time 1 hour earlier.")
         )
 
         val priceDisplay = Schedule1Catalog.createItem("cash_bundle", 1) ?: ItemStack(Material.GOLD_INGOT, 1)
@@ -425,16 +971,9 @@ object PhoneManager : Listener {
         inv.setItem(PhoneUiHelper.slot(2, 5), PhoneUiHelper.plusButton("+${sym}10", "Increase asking price by ${sym}10."))
         inv.setItem(PhoneUiHelper.slot(1, 5), PhoneUiHelper.plusButton("+${sym}50", "Increase asking price by ${sym}50."))
         inv.setItem(PhoneUiHelper.slot(1, 6), PhoneUiHelper.plusButton("+${sym}100", "Increase asking price by ${sym}100."))
-
         inv.setItem(
             PhoneUiHelper.slot(2, 6),
-            PhoneUiHelper.uiButton(
-                PhoneUiHelper.CMD_PLUS,
-                "+1 Hour ($targetClock)",
-                "Meetup Time (${targetPeriod.displayName})",
-                targetPeriod.color,
-                "Move exact meetup time 1 hour later (NPC calculates travel distance & walks from work on time)."
-            )
+            PhoneUiHelper.uiButton(PhoneUiHelper.CMD_PLUS, "+1 Hour ($targetClock)", "Meetup Time (${targetPeriod.displayName})", targetPeriod.color, "Move exact meetup time 1 hour later.")
         )
 
         holder.slotActionMap[PhoneUiHelper.slot(1, 2)] = "adj:-100"
@@ -446,14 +985,13 @@ object PhoneManager : Listener {
         holder.slotActionMap[PhoneUiHelper.slot(1, 6)] = "adj:100"
         holder.slotActionMap[PhoneUiHelper.slot(2, 6)] = "hour:1"
 
-        // Row 3: 4 Day Period Confirm Buttons (3,2 / 3,3 / 3,5 / 3,6)
         val periodSlots = listOf(
             PhoneUiHelper.slot(3, 2),
             PhoneUiHelper.slot(3, 3),
             PhoneUiHelper.slot(3, 5),
             PhoneUiHelper.slot(3, 6)
         )
-        val worldTime = player.world.time
+        val worldTime = PlayerTimeManager.getTickOfDay(player.uniqueId)
         for ((i, p) in DayPeriod.entries.withIndex()) {
             val s = periodSlots[i]
             val available = DayPeriod.canScheduleToday(worldTime, p)
@@ -470,29 +1008,18 @@ object PhoneManager : Listener {
                     }
                 }
             } else {
-                PhoneUiHelper.uiButton(
-                    PhoneUiHelper.CMD_CLOSE,
-                    p.displayName,
-                    "Period Ended (${p.timeRange})",
-                    RED,
-                    "This period has already ended today and cannot be scheduled."
-                )
+                PhoneUiHelper.uiButton(PhoneUiHelper.CMD_CLOSE, p.displayName, "Period Ended (${p.timeRange})", RED, "This period has already ended today.")
             }
             inv.setItem(s, btn)
             holder.slotActionMap[s] = "period:${p.id}"
         }
 
-        // Row 5 Dock: Back (5,2) | DECLINE ORDER (5,4) | Close (5,6)
-        inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Messages"))
+        inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Chat"))
         inv.setItem(
             PhoneUiHelper.slot(5, 4),
-            PhoneUiHelper.declineButton(
-                "Decline Order",
-                "Politely turn down ${ord.customerName}'s order for ${ord.quantity}x ${ord.productName} and clear it from your inbox."
-            )
+            PhoneUiHelper.declineButton("Decline Order", "Turn down ${ord.customerName}'s order for ${ord.quantity}x ${ord.productName}.")
         )
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
-
         holder.slotActionMap[PhoneUiHelper.slot(5, 4)] = "decline"
 
         PhoneInventoryHider.hideForPhone(player)
@@ -500,7 +1027,7 @@ object PhoneManager : Listener {
     }
 
     // ==========================================================
-    // 4. Vertical Products App (54-slot Custom UI)
+    // 4. Vertical Products App
     // ==========================================================
     fun openProducts(player: Player) {
         val holder = PhoneMenuHolder(PhoneScreen.PRODUCTS)
@@ -546,12 +1073,13 @@ object PhoneManager : Listener {
         inv.setItem(PhoneUiHelper.slot(4, 4), tip)
         inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Phone Home"))
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+
         PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 
     // ==========================================================
-    // 5. Vertical Dealers App & Customer Assignment (54-slot Custom UI)
+    // 5. Vertical Dealers App (With Character Heads + Referral Unlock Status!)
     // ==========================================================
     fun openDealersApp(player: Player) {
         val holder = PhoneMenuHolder(PhoneScreen.DEALERS_LIST)
@@ -573,33 +1101,40 @@ object PhoneManager : Listener {
         for ((i, did) in ids.take(4).withIndex()) {
             val def = DealerManager.getDealer(did) ?: continue
             val st = DealerManager.getOrCreateState(did, player.uniqueId)
+            val unlocked = NpcNetworkManager.isDealerUnlocked(player.uniqueId, did)
             val slot = slots.getOrNull(i) ?: continue
-
-            val mat = if (st.hired) Material.PLAYER_HEAD else Material.GRAY_DYE
             val cashStr = MoneyHook.formatCurrency(st.pendingCash, sym, false)
-            val item = ItemStack(mat, 1).apply {
-                editMeta { m ->
-                    if (st.hired) {
-                        val totalUnits = st.stock.sumOf { it.amount }
-                        FarmingItems.applySchedule1Tooltip(
-                            meta = m,
-                            title = def.name,
-                            subtitleText = "HIRED • ${st.assignedCustomers.size}/10 Customers",
-                            subtitleColor = GREEN,
-                            description = "Stock Slots: ${st.stock.size}/5 ($totalUnits units) | Pending Cash: $cashStr. Meet ${def.name} face-to-face to collect cash or restock!",
-                            footer = "Click: Assign Unlocked Customers (Max 10)"
-                        )
-                    } else {
-                        val feeStr = MoneyHook.formatCurrency(def.signingFee, sym, false)
-                        FarmingItems.applySchedule1Tooltip(
-                            meta = m,
-                            title = def.name,
-                            subtitleText = "NOT HIRED (Fee: $feeStr)",
-                            subtitleColor = RED,
-                            description = "Meet ${def.name} in ${def.subtitle} and right-click them to hire (5 stock slots, ${(def.cutPercent * 100).roundToInt()}% cut)."
-                        )
-                    }
-                }
+
+            val item = if (st.hired) {
+                val totalUnits = st.stock.sumOf { it.amount }
+                PhoneUiHelper.characterHead(
+                    rawIdOrContact = "dealer:${def.id}",
+                    title = def.name,
+                    sub = "HIRED • ${st.assignedCustomers.size}/10 Customers",
+                    subCol = GREEN,
+                    desc = "Stock Slots: ${st.stock.size}/5 ($totalUnits units) | Pending Cash: $cashStr. Meet ${def.name} face-to-face to collect cash or restock!",
+                    footer = "Click: Assign Unlocked Customers (Max 10)"
+                )
+            } else if (unlocked) {
+                val feeStr = MoneyHook.formatCurrency(def.signingFee, sym, false)
+                PhoneUiHelper.characterHead(
+                    rawIdOrContact = "dealer:${def.id}",
+                    title = def.name,
+                    sub = "★ UNLOCKED — Ready to Hire ($feeStr)",
+                    subCol = ACCENT,
+                    desc = "You have a referral! Meet ${def.name} in ${def.subtitle} and right-click them to hire (5 stock slots, ${(def.cutPercent * 100).roundToInt()}% cut)."
+                )
+            } else {
+                val rule = NpcNetworkManager.getDealerRule(did)
+                val (bestT, reqT) = NpcNetworkManager.getBestTrustProgressForDealer(player.uniqueId, did)
+                val friends = rule?.connectorNpcIds?.mapNotNull { CustomerOrderManager.getCustomer(it)?.name }?.joinToString(", ") ?: "connected NPCs"
+                PhoneUiHelper.characterHead(
+                    rawIdOrContact = "dealer:${def.id}",
+                    title = "${def.name} (LOCKED)",
+                    sub = "🔒 Needs Referral (Trust $bestT/$reqT)",
+                    subCol = RED,
+                    desc = "Earn Trust $reqT+ with $friends by completing deals so one of them texts you an introduction to ${def.name}!"
+                )
             }
             inv.setItem(slot, item)
             holder.slotActionMap[slot] = def.id
@@ -607,6 +1142,7 @@ object PhoneManager : Listener {
 
         inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Phone Home"))
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+
         PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
@@ -635,14 +1171,8 @@ object PhoneManager : Listener {
             val assignedHere = unlocked && (ownerDealer == def.id)
             val assignedOther = unlocked && (ownerDealer != null && ownerDealer != def.id)
 
-            val mat = when {
-                !unlocked -> Material.RED_STAINED_GLASS_PANE
-                assignedHere -> Material.LIME_CONCRETE
-                assignedOther -> Material.ORANGE_CONCRETE
-                else -> Material.LIGHT_GRAY_CONCRETE
-            }
             val sub = when {
-                !unlocked -> "🔒 LOCKED — Give Free Sample First"
+                !unlocked -> "🔒 LOCKED — Unlock via Mind-Map First"
                 assignedHere -> "✔ ASSIGNED TO ${def.name.uppercase()}"
                 assignedOther -> "Assigned to another dealer ($ownerDealer)"
                 else -> "Unlocked (${cust.status.displayName})"
@@ -654,80 +1184,32 @@ object PhoneManager : Listener {
                 else -> cust.status.color
             }
 
-            val icon = ItemStack(mat, 1).apply {
-                editMeta { m ->
-                    FarmingItems.applySchedule1Tooltip(
-                        meta = m,
-                        title = cust.name,
-                        subtitleText = sub,
-                        subtitleColor = subCol,
-                        description = "District: ${cust.district} | Tier: ${cust.status.displayName} (Max Budget: $${cust.maxBudget.toInt()}). Likes: ${cust.favoriteStrain.displayName} (${cust.preferredEffects.joinToString(", ")}).",
-                        footer = when {
-                            !unlocked -> "Offer a Free Sample in person to unlock!"
-                            assignedHere -> "Click to Unassign"
-                            else -> "Click to Assign to ${def.name}"
-                        }
-                    )
+            val icon = PhoneUiHelper.characterHead(
+                rawIdOrContact = "customer:${cust.id}",
+                title = cust.name,
+                sub = sub,
+                subCol = subCol,
+                desc = "District: ${cust.district} | Tier: ${cust.status.displayName} (Max $${cust.maxBudget.toInt()}). Likes: ${cust.favoriteStrain.displayName}.",
+                footer = when {
+                    !unlocked -> "Check Contacts Network to unlock!"
+                    assignedHere -> "Click to Unassign"
+                    else -> "Click to Assign to ${def.name}"
                 }
-            }
+            )
             inv.setItem(slot, icon)
             holder.slotActionMap[slot] = cust.id
         }
 
         inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Dealers"))
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+
         PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
 
     // ==========================================================
-    // 6. Vertical Suppliers App (54-slot Custom UI)
+    // 6. Supplier Order Menu (Opened Directly From Supplier's Private SMS Chat!)
     // ==========================================================
-    fun openSuppliersList(player: Player) {
-        val holder = PhoneMenuHolder(PhoneScreen.SUPPLIERS_LIST)
-        val inv = Bukkit.createInventory(
-            holder,
-            54,
-            PhoneUiHelper.buildTitle(PhoneUiHelper.UI_SUPPLIERS, "Suppliers", ACCENT)
-        )
-        holder.inv = inv
-
-        val slots = listOf(PhoneUiHelper.slot(1, 2), PhoneUiHelper.slot(1, 4), PhoneUiHelper.slot(1, 6))
-        val stashesAvail = SupplierManager.stashCount()
-        for ((i, sup) in SupplierManager.allSuppliers().take(3).withIndex()) {
-            val slot = slots[i]
-            val trust = SupplierManager.getTrust(player.uniqueId, sup.id)
-            val unlocked = trust > 90
-            val mat = when (sup.id) {
-                "albert" -> Material.WHEAT_SEEDS
-                "shirley" -> Material.AMETHYST_SHARD
-                else -> Material.KELP
-            }
-            val debt = SupplierPaymentStashManager.getDebt(player.uniqueId, sup.id)
-            val lim = SupplierPaymentStashManager.getCreditLimit(player.uniqueId, sup.id)
-            val sym = DialogConfig.moneyHud.currencySymbol
-            val item = ItemStack(mat, 1).apply {
-                editMeta { m ->
-                    FarmingItems.applySchedule1Tooltip(
-                        meta = m,
-                        title = sup.name,
-                        subtitleText = "Trust: $trust% | Debt: ${MoneyHook.formatCurrency(debt, sym, false)} / ${MoneyHook.formatCurrency(lim, sym, false)}",
-                        subtitleColor = if (SupplierPaymentStashManager.getRemainingCredit(player.uniqueId, sup.id) < 30.0) RED else if (unlocked) GREEN else sup.accentColor,
-                        description = "${sup.subtitle}. Dead drops charge your Credit Line — pay off debt at ${sup.name}'s private Payment Stash!",
-                        footer = "City Stashes: $stashesAvail | Pending Drops: ${SupplierManager.pendingDropCountFor(player.uniqueId)}"
-                    )
-                }
-            }
-            inv.setItem(slot, item)
-            holder.slotActionMap[slot] = sup.id
-        }
-
-        inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Phone Home"))
-        inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
-        PhoneInventoryHider.hideForPhone(player)
-        player.openInventory(inv)
-    }
-
     fun openSupplierOrderMenu(player: Player, supplierId: String) {
         val sup = SupplierManager.getSupplier(supplierId) ?: return
         val holder = PhoneMenuHolder(PhoneScreen.SUPPLIER_ORDER, contextId = sup.id)
@@ -763,7 +1245,6 @@ object PhoneManager : Listener {
             holder.slotActionMap[slot] = offer.catalogId
         }
 
-        // Row 3: Credit Card (3,3) & Face-to-Face Meetup (3,5)
         val debt = SupplierPaymentStashManager.getDebt(player.uniqueId, sup.id)
         val lim = SupplierPaymentStashManager.getCreditLimit(player.uniqueId, sup.id)
         val rem = SupplierPaymentStashManager.getRemainingCredit(player.uniqueId, sup.id)
@@ -776,8 +1257,7 @@ object PhoneManager : Listener {
                 title = "Credit Line (${sup.name})",
                 subtitleText = "Debt: ${MoneyHook.formatCurrency(debt, sym, false)} / ${MoneyHook.formatCurrency(lim, sym, false)}",
                 subtitleColor = if (debt > 0.01) ACCENT else GREEN,
-                description = "Remaining Credit: ${MoneyHook.formatCurrency(rem, sym, false)}. $payLocStr.",
-                footer = "Pay in ${sup.name}'s private stash to keep ordering!"
+                description = "Remaining Credit: ${MoneyHook.formatCurrency(rem, sym, false)}. $payLocStr."
             )
         }
         inv.setItem(PhoneUiHelper.slot(3, 3), debtCard)
@@ -790,18 +1270,15 @@ object PhoneManager : Listener {
                     title = "Meet Face-to-Face",
                     subtitleText = if (unlocked) "UNLOCKED (Trust: $trust%)" else "LOCKED (Need >90% — Now: $trust%)",
                     subtitleColor = if (unlocked) GREEN else RED,
-                    description = if (unlocked) {
-                        "Request a timed face-to-face meeting with ${sup.name} at a random city meetup spot (-10% loyal discount!)."
-                    } else {
-                        "Keep ordering via dead drops until your trust with ${sup.name} exceeds 90%."
-                    }
+                    description = if (unlocked) "Request a timed face-to-face meeting with ${sup.name} (-10% loyal discount!)." else "Keep ordering via dead drops until trust exceeds 90%."
                 )
             }
         }
         inv.setItem(PhoneUiHelper.slot(3, 5), meetBtn)
 
-        inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Suppliers"))
+        inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("SMS Chat"))
         inv.setItem(PhoneUiHelper.slot(5, 6), PhoneUiHelper.closeButton("Close"))
+
         PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
@@ -841,6 +1318,7 @@ object PhoneManager : Listener {
         }
 
         inv.setItem(PhoneUiHelper.slot(5, 4), PhoneUiHelper.closeButton("Close"))
+
         PhoneInventoryHider.hideForPhone(player)
         player.openInventory(inv)
     }
@@ -863,13 +1341,13 @@ object PhoneManager : Listener {
         val slot = event.slot
         when (holder.screen) {
             PhoneScreen.HOME -> when (slot) {
-                PhoneUiHelper.slot(1, 3) -> AerialMapManager.enterAerialMap(player)
-                PhoneUiHelper.slot(1, 5) -> openDealersApp(player)
-                PhoneUiHelper.slot(2, 2) -> BankManager.openBankAppGui(player)
-                PhoneUiHelper.slot(2, 4) -> openMessages(player)
+                PhoneUiHelper.slot(1, 2) -> openMessages(player)
+                PhoneUiHelper.slot(1, 4) -> AerialMapManager.enterAerialMap(player)
+                PhoneUiHelper.slot(1, 6) -> BankManager.openBankAppGui(player)
+                PhoneUiHelper.slot(2, 2) -> openProducts(player)
+                PhoneUiHelper.slot(2, 4) -> openDealersApp(player)
                 PhoneUiHelper.slot(2, 6) -> RankUnlockMenuManager.openUnlocksGui(player, listOf(RankManager.getRank(player.uniqueId)), isLiveRankUp = false)
-                PhoneUiHelper.slot(3, 3) -> openProducts(player)
-                PhoneUiHelper.slot(3, 5) -> openSuppliersList(player)
+                PhoneUiHelper.slot(3, 4) -> openNetworkMindMap(player)
                 PhoneUiHelper.slot(5, 4) -> player.closeInventory()
             }
             PhoneScreen.MESSAGES -> when (slot) {
@@ -881,29 +1359,101 @@ object PhoneManager : Listener {
                 }
                 PhoneUiHelper.slot(5, 6) -> player.closeInventory()
                 else -> {
-                    val notifId = holder.slotActionMap[slot] ?: return
-                    val notif = PhoneNotificationManager.getAll(player.uniqueId).firstOrNull { it.id == notifId } ?: return
-                    if (event.click == ClickType.RIGHT) {
-                        if (notif.kind == NotificationKind.CUSTOMER_ORDER && notif.refId != null) {
-                            CustomerOrderManager.declineOrder(player, notif.refId)
-                        } else {
-                            PhoneNotificationManager.removeNotification(player.uniqueId, notifId)
-                        }
-                        playClick(player, 0.85f)
-                        openMessages(player)
-                        return
+                    val act = holder.slotActionMap[slot] ?: return
+                    if (act.startsWith("chat:")) {
+                        val cid = act.removePrefix("chat:")
+                        playClick(player, 1.2f)
+                        openChatThread(player, cid)
                     }
-                    PhoneNotificationManager.markRead(player.uniqueId, notifId)
-                    if (notif.kind == NotificationKind.CUSTOMER_ORDER && notif.refId != null) {
-                        openScheduleOrder(player, notif.refId)
-                    } else {
-                        playClick(player, 1.15f)
-                        openMessages(player)
+                }
+            }
+            PhoneScreen.CHAT_THREAD -> when (slot) {
+                PhoneUiHelper.slot(5, 2) -> openMessages(player)
+                PhoneUiHelper.slot(5, 6) -> player.closeInventory()
+                else -> {
+                    val act = holder.slotActionMap[slot] ?: return
+                    when {
+                        act.startsWith("clear_thread:") -> {
+                            val cid = act.removePrefix("clear_thread:")
+                            PhoneNotificationManager.clearThread(player.uniqueId, cid)
+                            playClick(player, 0.9f)
+                            openChatThread(player, cid)
+                        }
+                        act.startsWith("sup_order:") -> {
+                            openSupplierOrderMenu(player, act.removePrefix("sup_order:"))
+                        }
+                        act.startsWith("sup_meetup:") -> {
+                            if (SupplierManager.requestFaceToFaceMeetup(player, act.removePrefix("sup_meetup:"))) {
+                                player.closeInventory()
+                            }
+                        }
+                        act.startsWith("gps_paystash:") -> {
+                            val sid = act.removePrefix("gps_paystash:")
+                            val ps = SupplierPaymentStashManager.getPayStashesFor(sid).firstOrNull() ?: return
+                            val loc = ps.blockLocation() ?: return
+                            player.closeInventory()
+                            PhoneInventoryHider.restoreNow(player)
+                            AerialMapManager.startNavigationTo(player, loc, ps.label)
+                        }
+                        act.startsWith("open_sched:") -> {
+                            openScheduleOrder(player, act.removePrefix("open_sched:"))
+                        }
+                        act.startsWith("decline_ord:") -> {
+                            val oid = act.removePrefix("decline_ord:")
+                            CustomerOrderManager.declineOrder(player, oid)
+                            openChatThread(player, holder.contextId ?: "system")
+                        }
+                        act.startsWith("gps_order:") -> {
+                            val ord = CustomerOrderManager.getOrder(act.removePrefix("gps_order:")) ?: return
+                            val loc = ord.meetupLocation() ?: return
+                            player.closeInventory()
+                            PhoneInventoryHider.restoreNow(player)
+                            AerialMapManager.startNavigationTo(player, loc, ord.meetupLabel)
+                        }
+                        act.startsWith("gps_cust:") -> {
+                            val cust = CustomerOrderManager.getCustomer(act.removePrefix("gps_cust:")) ?: return
+                            val loc = CustomerOrderManager.getCustomerOriginLocation(cust, player.world.name) ?: return
+                            player.closeInventory()
+                            PhoneInventoryHider.restoreNow(player)
+                            AerialMapManager.startNavigationTo(player, loc, cust.name)
+                        }
+                        act.startsWith("dealer_assign:") -> {
+                            openDealerCustomerAssignment(player, act.removePrefix("dealer_assign:"))
+                        }
+                        act.startsWith("gps_dealer:") -> {
+                            val did = act.removePrefix("gps_dealer:")
+                            val sp = DealerManager.allSpawnedNpcs().firstOrNull { it.dealerId.equals(did, true) } ?: return
+                            val loc = sp.toLocation() ?: return
+                            player.closeInventory()
+                            PhoneInventoryHider.restoreNow(player)
+                            AerialMapManager.startNavigationTo(player, loc, sp.displayName)
+                        }
+                    }
+                }
+            }
+            PhoneScreen.NETWORK -> when (slot) {
+                PhoneUiHelper.slot(5, 2) -> openHome(player)
+                PhoneUiHelper.slot(5, 6) -> player.closeInventory()
+                else -> {
+                    val act = holder.slotActionMap[slot] ?: return
+                    if (act.startsWith("net_chat:")) {
+                        openChatThread(player, act.removePrefix("net_chat:"))
+                    } else if (act.startsWith("net_gps:")) {
+                        val cust = CustomerOrderManager.getCustomer(act.removePrefix("net_gps:")) ?: return
+                        val loc = CustomerOrderManager.getCustomerOriginLocation(cust, player.world.name)
+                        if (loc != null) {
+                            player.closeInventory()
+                            PhoneInventoryHider.restoreNow(player)
+                            AerialMapManager.startNavigationTo(player, loc, cust.name)
+                        }
                     }
                 }
             }
             PhoneScreen.SCHEDULE_ORDER -> when (slot) {
-                PhoneUiHelper.slot(5, 2) -> openMessages(player)
+                PhoneUiHelper.slot(5, 2) -> {
+                    val ord = CustomerOrderManager.getOrder(holder.contextId)
+                    if (ord != null) openChatThread(player, "customer:${ord.customerId}") else openMessages(player)
+                }
                 PhoneUiHelper.slot(5, 6) -> player.closeInventory()
                 else -> {
                     val action = holder.slotActionMap[slot] ?: return
@@ -971,16 +1521,11 @@ object PhoneManager : Listener {
                     openDealerCustomerAssignment(player, did)
                 }
             }
-            PhoneScreen.SUPPLIERS_LIST -> when (slot) {
-                PhoneUiHelper.slot(5, 2) -> openHome(player)
-                PhoneUiHelper.slot(5, 6) -> player.closeInventory()
-                else -> {
-                    val sid = holder.slotActionMap[slot] ?: return
-                    openSupplierOrderMenu(player, sid)
-                }
-            }
             PhoneScreen.SUPPLIER_ORDER -> when (slot) {
-                PhoneUiHelper.slot(5, 2) -> openSuppliersList(player)
+                PhoneUiHelper.slot(5, 2) -> {
+                    val sid = holder.contextId
+                    if (sid != null) openChatThread(player, "supplier:$sid") else openMessages(player)
+                }
                 PhoneUiHelper.slot(5, 6) -> player.closeInventory()
                 PhoneUiHelper.slot(3, 5) -> {
                     val sid = holder.contextId ?: return
@@ -1196,7 +1741,6 @@ class MapShortcutCommand : CommandExecutor {
             "list", "gui" -> MapAppManager.openMapGui(player, 0)
             "clear", "stop", "off" -> AerialMapManager.clearRoute(player)
             else -> {
-                // Support `/gps <x> <z>` OR `/gps <place_name>` (e.g. `/gps hardware`, `/gps benji`, `/gps hospital`)
                 val xCoord = args.getOrNull(0)?.toDoubleOrNull()
                 val zCoord = args.getOrNull(1)?.toDoubleOrNull()
                 if (xCoord != null && zCoord != null) {

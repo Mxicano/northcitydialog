@@ -441,6 +441,26 @@ object DealerManager : Listener {
         NpcVoiceManager.speak(player, NpcVoiceType.DEALER, def.name, player.location)
 
         if (!state.hired) {
+            if (!com.northcity.dialog.phone.NpcNetworkManager.isDealerUnlocked(player.uniqueId, def.id)) {
+                val rule = com.northcity.dialog.phone.NpcNetworkManager.getDealerRule(def.id)
+                val (bestT, reqT) = com.northcity.dialog.phone.NpcNetworkManager.getBestTrustProgressForDealer(player.uniqueId, def.id)
+                val friends = rule?.connectorNpcIds?.mapNotNull { com.northcity.dialog.phone.CustomerOrderManager.getCustomer(it)?.name }
+                    ?.joinToString(", ") ?: "my contacts"
+                val theme = DialogConfig.themeForSpeaker(def.name)
+                val lockedDialog = DialogSession(
+                    player = player,
+                    theme = theme,
+                    rawSpeakerName = def.name,
+                    rawText = "Who sent you? I don't work with strangers. Build trust ($bestT/$reqT) and complete deals with $friends until one of them recommends me to you in person.",
+                    rawOptions = listOf("Leave (Got it)"),
+                    origin = player.location.clone(),
+                    onSelectOption = {},
+                    onAdvance = {},
+                    onCancel = {}
+                )
+                DialogManager.start(lockedDialog)
+                return true
+            }
             openDealerHireDialogue(player, def, state)
             return true
         }

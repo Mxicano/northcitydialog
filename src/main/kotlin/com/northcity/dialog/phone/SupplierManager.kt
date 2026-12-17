@@ -517,6 +517,14 @@ object SupplierManager : Listener {
     // ==========================================================
     fun orderDeadDrop(player: Player, supplierId: String, catalogId: String, quantity: Int): Boolean {
         val sup = getSupplier(supplierId) ?: return false
+        if (!NpcNetworkManager.isSupplierUnlocked(player.uniqueId, sup.id)) {
+            player.sendMessage(
+                Component.text("[${sup.name}] ", RED, TextDecoration.BOLD)
+                    .append(Component.text("Locked! Earn a referral from a trusted NPC first (check Contacts app).", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+            )
+            playSound(player, "minecraft:entity.villager.no", 0.9f)
+            return false
+        }
         val offer = sup.items.firstOrNull { it.catalogId.equals(catalogId, ignoreCase = true) } ?: return false
         val qty = quantity.coerceIn(1, 20)
 
@@ -625,6 +633,11 @@ object SupplierManager : Listener {
     // ==========================================================
     fun requestFaceToFaceMeetup(player: Player, supplierId: String): Boolean {
         val sup = getSupplier(supplierId) ?: return false
+        if (!NpcNetworkManager.isSupplierUnlocked(player.uniqueId, sup.id)) {
+            player.sendMessage(Component.text("[${sup.name}] You need an NPC referral before contacting me!", RED))
+            playSound(player, "minecraft:entity.villager.no", 0.9f)
+            return false
+        }
         val trust = getTrust(player.uniqueId, sup.id)
         if (trust <= 90) {
             player.sendMessage(

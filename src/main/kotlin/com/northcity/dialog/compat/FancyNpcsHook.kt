@@ -52,7 +52,8 @@ enum class ManagedNpcRole {
     LIFE_NPC,
     CITIZEN,
     COP,
-    BACKUP_COP
+    BACKUP_COP,
+    LANDLORD
 }
 
 data class ManagedFancyNpc(
@@ -69,7 +70,9 @@ data class ManagedFancyNpc(
     val turnToPlayer: Boolean,
     var health: Double = 20.0,
     var disarmedUntilDay: Long = 0L,
-    var fancyNpcObj: Any? = null
+    var fancyNpcObj: Any? = null,
+    val privateOwnerUuid: UUID? = null,
+    val hiddenFromPlayers: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
 ) {
     fun isCopRole(): Boolean = role == ManagedNpcRole.COP || role == ManagedNpcRole.BACKUP_COP || jobId.equals("cop", ignoreCase = true)
     fun eyeLocation(): Location = location.clone().add(0.0, 1.62, 0.0)
@@ -94,6 +97,7 @@ object FancyNpcsHook : Listener {
 
     private lateinit var plugin: Plugin
     private lateinit var linksFile: File
+    private var visibilityTask: org.bukkit.scheduler.BukkitTask? = null
 
     @Volatile
     private var registered = false
@@ -177,6 +181,11 @@ object FancyNpcsHook : Listener {
             if (!npcsLoaded) markReadyAndFlush()
         }, 220L)
 
+        // 4. Per-player visibility enforcer (keeps isolated private order NPCs visible ONLY to their owner!)
+        visibilityTask = Bukkit.getScheduler().runTaskTimer(plugin, Runnable {
+            enforcePerPlayerVisibility()
+        }, 10L, 10L)
+
         plugin.logger.info("[FancyNpcsHook] FancyNpcs Engine active! (eventHook=$hookedEvent, customerLinks=${customerLinks.size}, citizenLinks=${citizenSaleLinks.size})")
     }
 
@@ -198,6 +207,8 @@ object FancyNpcsHook : Listener {
     }
 
     fun shutdown() {
+        visibilityTask?.cancel()
+        visibilityTask = null
         saveLinks()
         for (key in managedNpcs.keys.toList()) {
             removeManagedNpc(key)
@@ -239,7 +250,8 @@ object FancyNpcsHook : Listener {
         skin: String = "",
         stealable: Boolean = false,
         turnToPlayer: Boolean = false,
-        fixedUuid: UUID? = null
+        fixedUuid: UUID? = null,
+        privateOwnerUuid: UUID? = null
     ): ManagedFancyNpc {
         val normKey = key.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "_")
         // Clean any old instance with same key first
@@ -260,7 +272,8 @@ object FancyNpcsHook : Listener {
             location = location.clone(),
             skin = chosenSkin,
             stealable = stealable,
-            turnToPlayer = turnToPlayer
+            turnToPlayer = turnToPlayer,
+            privateOwnerUuid = privateOwnerUuid
         )
         managedNpcs[normKey] = rec
         managedByUuid[uid] = normKey
@@ -313,15 +326,110 @@ object FancyNpcsHook : Listener {
             // Prevent FancyNpcs from saving NorthCity's dynamic managed NPCs into FancyNpcs/npcs.yml
             runCatching { npcIface.getMethod("setSaveToFile", Boolean::class.javaPrimitiveType).invoke(npcObj, false) }
 
+            if (rec.privateOwnerUuid != null) {
+                trySetManualVisibility(npcDataClass, data)
+            }
+
             managerIface.getMethod("registerNpc", npcIface).invoke(npcManager, npcObj)
             npcIface.getMethod("create").invoke(npcObj)
-            npcIface.getMethod("spawnForAll").invoke(npcObj)
+
+            if (rec.privateOwnerUuid != null) {
+                val owner = Bukkit.getPlayer(rec.privateOwnerUuid)
+                if (owner != null && owner.isOnline) {
+                    invokePerPlayerNpc(npcIface, npcObj, "spawn", owner)
+                }
+                for (other in Bukkit.getOnlinePlayers()) {
+                    if (other.uniqueId != rec.privateOwnerUuid) {
+                        invokePerPlayerNpc(npcIface, npcObj, "remove", other)
+                    }
+                }
+            } else {
+                npcIface.getMethod("spawnForAll").invoke(npcObj)
+                for (hidUid in rec.hiddenFromPlayers) {
+                    Bukkit.getPlayer(hidUid)?.let { invokePerPlayerNpc(npcIface, npcObj, "remove", it) }
+                }
+            }
 
             rec.fancyNpcObj = npcObj
             true
         }.onFailure { ex ->
             plugin.logger.warning("[FancyNpcsHook] Failed to materialize FancyNpc '${rec.key}': ${ex.message}")
         }.getOrDefault(false)
+    }
+
+    private fun trySetManualVisibility(npcDataClass: Class<*>, data: Any) {
+        runCatching {
+            val visClass = Class.forName("de.oliver.fancynpcs.api.data.property.NpcVisibility")
+            val manualField = visClass.getField("MANUAL").get(null)
+            npcDataClass.getMethod("setVisibility", visClass).invoke(data, manualField)
+        }
+    }
+
+    private fun invokePerPlayerNpc(npcIface: Class<*>, npcObj: Any, methodName: String, player: Player): Boolean {
+        return runCatching {
+            npcIface.getMethod(methodName, Player::class.java).invoke(npcObj, player)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun hideNpcForPlayer(key: String, player: Player) {
+        val rec = managedNpcs[key.trim().lowercase()] ?: return
+        rec.hiddenFromPlayers.add(player.uniqueId)
+        val npcObj = rec.fancyNpcObj ?: return
+        runCatching {
+            val npcIface = Class.forName("de.oliver.fancynpcs.api.Npc")
+            invokePerPlayerNpc(npcIface, npcObj, "remove", player)
+        }
+    }
+
+    fun showNpcForPlayer(key: String, player: Player) {
+        val rec = managedNpcs[key.trim().lowercase()] ?: return
+        rec.hiddenFromPlayers.remove(player.uniqueId)
+        val npcObj = rec.fancyNpcObj ?: return
+        runCatching {
+            val npcIface = Class.forName("de.oliver.fancynpcs.api.Npc")
+            invokePerPlayerNpc(npcIface, npcObj, "spawn", player)
+        }
+    }
+
+    fun clearAllHiddenForPlayer(playerUuid: UUID) {
+        val p = Bukkit.getPlayer(playerUuid)
+        for (rec in managedNpcs.values) {
+            if (rec.hiddenFromPlayers.remove(playerUuid) && p != null && p.isOnline) {
+                rec.fancyNpcObj?.let { npcObj ->
+                    runCatching {
+                        val npcIface = Class.forName("de.oliver.fancynpcs.api.Npc")
+                        invokePerPlayerNpc(npcIface, npcObj, "spawn", p)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun enforcePerPlayerVisibility() {
+        if (!isAvailable() || !npcsLoaded) return
+        val npcIface = runCatching { Class.forName("de.oliver.fancynpcs.api.Npc") }.getOrNull() ?: return
+        val online = Bukkit.getOnlinePlayers()
+        if (online.isEmpty()) return
+
+        for (rec in managedNpcs.values) {
+            val npcObj = rec.fancyNpcObj ?: continue
+            val ownerUid = rec.privateOwnerUuid
+            if (ownerUid != null) {
+                for (p in online) {
+                    if (p.uniqueId != ownerUid) {
+                        invokePerPlayerNpc(npcIface, npcObj, "remove", p)
+                    }
+                }
+            } else if (rec.hiddenFromPlayers.isNotEmpty()) {
+                for (hidUid in rec.hiddenFromPlayers) {
+                    val p = Bukkit.getPlayer(hidUid) ?: continue
+                    if (p.isOnline) {
+                        invokePerPlayerNpc(npcIface, npcObj, "remove", p)
+                    }
+                }
+            }
+        }
     }
 
     fun moveManagedNpc(key: String, newLoc: Location) {
@@ -333,12 +441,33 @@ object FancyNpcsHook : Listener {
             val npcDataClass = Class.forName("de.oliver.fancynpcs.api.NpcData")
             val data = npcIface.getMethod("getData").invoke(npcObj) ?: return
             npcDataClass.getMethod("setLocation", Location::class.java).invoke(data, newLoc.clone())
+
+            val ownerUid = rec.privateOwnerUuid
+            if (ownerUid != null) {
+                val owner = Bukkit.getPlayer(ownerUid)
+                if (owner != null && owner.isOnline) {
+                    val moved = runCatching {
+                        npcIface.getMethod("move", Player::class.java, Boolean::class.javaPrimitiveType).invoke(npcObj, owner, false)
+                        true
+                    }.getOrDefault(false) || invokePerPlayerNpc(npcIface, npcObj, "move", owner)
+                    if (!moved) {
+                        invokePerPlayerNpc(npcIface, npcObj, "update", owner)
+                    }
+                }
+                return
+            }
+
             val moved = runCatching {
                 npcIface.getMethod("moveForAll").invoke(npcObj)
                 true
             }.getOrDefault(false)
             if (!moved) {
                 runCatching { npcIface.getMethod("updateForAll").invoke(npcObj) }
+            }
+            if (rec.hiddenFromPlayers.isNotEmpty()) {
+                for (hidUid in rec.hiddenFromPlayers) {
+                    Bukkit.getPlayer(hidUid)?.let { invokePerPlayerNpc(npcIface, npcObj, "remove", it) }
+                }
             }
         }
     }
@@ -605,6 +734,16 @@ object FancyNpcsHook : Listener {
 
         val managed = managedNpcs[normName]
 
+        if (managed != null && managed.privateOwnerUuid != null && managed.privateOwnerUuid != player.uniqueId) {
+            managed.fancyNpcObj?.let { npcObj ->
+                runCatching {
+                    val ni = Class.forName("de.oliver.fancynpcs.api.Npc")
+                    invokePerPlayerNpc(ni, npcObj, "remove", player)
+                }
+            }
+            return
+        }
+
         // A. LEFT_CLICK -> Attack / Assault Cop FancyNpc!
         if (triggerName != null && triggerName.equals("LEFT_CLICK", ignoreCase = true)) {
             if (managed != null && managed.isCopRole()) {
@@ -675,6 +814,10 @@ object FancyNpcsHook : Listener {
                 ManagedNpcRole.COP, ManagedNpcRole.BACKUP_COP -> {
                     faceTowards(managed.key, player.location)
                     handleCopDialogInteract(player, managed)
+                }
+                ManagedNpcRole.LANDLORD -> {
+                    faceTowards(managed.key, player.location)
+                    com.northcity.dialog.property.PropertyManager.openLandlordDialog(player, managed.displayName, managed.location)
                 }
             }
             return
