@@ -126,6 +126,8 @@ object PoliceWantedManager : Listener {
 
     fun getPhase(uuid: UUID): WantedPhase = wantedStates[uuid]?.phase ?: WantedPhase.NONE
 
+    fun isSpottedByCop(uuid: UUID): Boolean = wantedStates[uuid]?.spottedByCop == true
+
     fun triggerInvestigating(player: Player) {
         val current = getPhase(player.uniqueId)
         if (current == WantedPhase.NONE) {

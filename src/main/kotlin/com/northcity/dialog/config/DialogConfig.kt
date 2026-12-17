@@ -62,7 +62,8 @@ data class StealConfig(
     val timeoutTicks: Int = 90,
     val knifeAttackChance: Double = 0.50,
     val knifeDamage: Double = 4.0,
-    val knifeChaseSeconds: Int = 18
+    val knifeChaseSeconds: Int = 18,
+    val policeCallSeconds: Int = 5
 )
 
 data class NpcLifeConfig(
@@ -326,7 +327,8 @@ object DialogConfig {
             timeoutTicks = yaml.getInt("steal.timeout-ticks", 90).coerceIn(30, 200),
             knifeAttackChance = yaml.getDouble("steal.knife-attack-chance", 0.50).coerceIn(0.0, 1.0),
             knifeDamage = yaml.getDouble("steal.knife-damage", 4.0).coerceIn(1.0, 20.0),
-            knifeChaseSeconds = yaml.getInt("steal.knife-chase-seconds", 18).coerceIn(5, 60)
+            knifeChaseSeconds = yaml.getInt("steal.knife-chase-seconds", 18).coerceIn(5, 60),
+            policeCallSeconds = yaml.getInt("steal.police-call-seconds", 5).coerceIn(2, 30)
         )
 
         npcLife = NpcLifeConfig(
@@ -670,6 +672,7 @@ object DialogConfig {
           knife-attack-chance: 0.50
           knife-damage: 4.0
           knife-chase-seconds: 18
+          police-call-seconds: 5
 
         # Schedule 1 Cash & Bank Boxes + Rising/Fading Delta FX (+$300 / -$50)
         money-hud:
