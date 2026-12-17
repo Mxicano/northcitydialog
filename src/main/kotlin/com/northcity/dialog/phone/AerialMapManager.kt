@@ -77,7 +77,11 @@ data class ActiveGpsRoute(
     val playerUuid: UUID,
     val destination: Location,
     val label: String,
-    var arrivalBeaconUuid: UUID? = null
+    var arrivalBeaconUuid: UUID? = null,
+    var waypoints: MutableList<Location> = mutableListOf(),
+    var currentIndex: Int = 0,
+    var lastRecalcMs: Long = 0L,
+    var usedRoadGraph: Boolean = false
 )
 
 object AerialMapManager : Listener {
@@ -377,10 +381,15 @@ object AerialMapManager : Listener {
         DialogManager.refreshPlayerNow(player)
     }
 
-    private fun startGpsNavigation(player: Player, target: Location) {
+    fun startNavigationTo(player: Player, target: Location, customLabel: String? = null) {
+        startGpsNavigation(player, target, customLabel)
+    }
+
+    private fun startGpsNavigation(player: Player, target: Location, customLabel: String? = null) {
         clearRoute(player, notify = false)
         val region = WorldGuardHook.primaryRegionName(target)
-        val label = if (region != "Wilderness") region else "Waypoint (${target.blockX}, ${target.blockZ})"
+        val label = customLabel?.takeIf { it.isNotBlank() }
+            ?: if (region != "Wilderness") region else "Waypoint (${target.blockX}, ${target.blockZ})"
 
         val holo = target.world.spawn(target.clone().add(0.5, 2.8, 0.5), TextDisplay::class.java) { td ->
             SafeStorage.tagManagedDisplay(td)
@@ -396,14 +405,19 @@ object AerialMapManager : Listener {
         }
         player.showEntity(plugin, holo)
 
+        val computed = SmartGpsRouter.computeRoute(player.location, target)
         routes[player.uniqueId] = ActiveGpsRoute(
             playerUuid = player.uniqueId,
             destination = target.clone(),
             label = label,
-            arrivalBeaconUuid = holo.uniqueId
+            arrivalBeaconUuid = holo.uniqueId,
+            waypoints = computed.points.toMutableList(),
+            currentIndex = 0,
+            lastRecalcMs = System.currentTimeMillis(),
+            usedRoadGraph = computed.usedRoadGraph
         )
 
-        val dist = player.location.distance(target).roundToInt()
+        val dist = computed.totalDistance.roundToInt().coerceAtLeast(1)
         playSound(player, "luxtw:gps.pin", 1.0f)
         player.sendMessage(
             Component.text("[GPS Navigation] ", BLUE, TextDecoration.BOLD)
@@ -618,8 +632,9 @@ object AerialMapManager : Listener {
 
     private fun tickGpsParticleTrails() {
         val pathDustCyan = Particle.DustOptions(Color.fromRGB(0x58C4F6), 1.35f)
-        val pathDustGold = Particle.DustOptions(Color.fromRGB(0xFCC860), 1.5f)
-        val beaconDust = Particle.DustOptions(Color.fromRGB(0x5BFF82), 1.8f)
+        val pathDustGold = Particle.DustOptions(Color.fromRGB(0xFCC860), 1.55f)
+        val turnDustGreen = Particle.DustOptions(Color.fromRGB(0x5BFF82), 1.75f)
+        val nowMs = System.currentTimeMillis()
 
         val iter = routes.entries.iterator()
         while (iter.hasNext()) {
@@ -643,34 +658,101 @@ object AerialMapManager : Listener {
                 player.showTitle(
                     Title.title(
                         Component.text("DESTINATION REACHED", GREEN, TextDecoration.BOLD),
-                        Component.text("You have arrived at your destination.", NamedTextColor.WHITE),
+                        Component.text("You have arrived at ${route.label}.", NamedTextColor.WHITE),
                         Title.Times.times(Duration.ofMillis(200), Duration.ofMillis(2600), Duration.ofMillis(500))
                     )
                 )
                 continue
             }
 
-            val dirX = dx / horizDist
-            val dirZ = dz / horizDist
-            val maxTrail = minOf(horizDist, 24.0)
-            val phaseOffset = (tickCount % 15) * 0.1
-            var d = 1.8 + phaseOffset
-            var stepIdx = 0
-            while (d < maxTrail) {
-                val wx = pLoc.x + dirX * d
-                val wz = pLoc.z + dirZ * d
-                val groundY = pLoc.world.getHighestBlockYAt(wx.toInt(), wz.toInt()).toDouble() + 1.25
-                val safeY = if (kotlin.math.abs(groundY - pLoc.y) > 8.0) pLoc.y + 0.55 else groundY
-                val dust = if ((stepIdx + (tickCount / 5)) % 4 == 0) pathDustGold else pathDustCyan
-                player.spawnParticle(Particle.DUST, wx, safeY, wz, 1, 0.0, 0.0, 0.0, 0.0, dust)
-                d += 1.4
-                stepIdx++
+            // 1. Advance waypoint index as player walks along the road!
+            while (route.currentIndex < route.waypoints.size - 1) {
+                val wp = route.waypoints[route.currentIndex]
+                val wdSq = (wp.x - pLoc.x) * (wp.x - pLoc.x) + (wp.z - pLoc.z) * (wp.z - pLoc.z)
+                if (wdSq <= 3.2 * 3.2) {
+                    route.currentIndex++
+                } else {
+                    break
+                }
             }
 
-            if (horizDist <= 60.0) {
-                for (h in 0..8) {
-                    player.spawnParticle(Particle.DUST, dest.x + 0.5, dest.y + 0.6 + h * 0.9, dest.z + 0.5, 1, 0.0, 0.0, 0.0, 0.0, beaconDust)
+            // 2. Dynamic Smart Re-Routing (off-route > 6.5m OR periodic long-route refresh every 4.0s)
+            val offRoute = if (route.waypoints.isEmpty() || route.currentIndex >= route.waypoints.size) {
+                true
+            } else {
+                val curWp = route.waypoints[route.currentIndex]
+                val dSq = (curWp.x - pLoc.x) * (curWp.x - pLoc.x) + (curWp.z - pLoc.z) * (curWp.z - pLoc.z)
+                val prevWp = if (route.currentIndex > 0) route.waypoints[route.currentIndex - 1] else pLoc
+                val segDistSq = (curWp.x - prevWp.x) * (curWp.x - prevWp.x) + (curWp.z - prevWp.z) * (curWp.z - prevWp.z)
+                dSq > maxOf(42.25, segDistSq + 36.0)
+            }
+
+            val periodicRefresh = (nowMs - route.lastRecalcMs >= 4500L) && horizDist > 20.0
+            if ((offRoute && nowMs - route.lastRecalcMs >= 1600L) || periodicRefresh) {
+                val recomputed = SmartGpsRouter.computeRoute(pLoc, dest)
+                route.waypoints = recomputed.points.toMutableList()
+                route.currentIndex = 0
+                route.lastRecalcMs = nowMs
+                route.usedRoadGraph = recomputed.usedRoadGraph
+            }
+
+            // 3. Draw animated obstacle-avoiding road trail for the next ~34 blocks!
+            var prevPt = pLoc.clone().add(0.0, 0.45, 0.0)
+            var drawnDist = 0.0
+            var stepIdx = 0
+            val phase = (tickCount % 16) * 0.075
+            val maxRenderDist = 34.0
+
+            for (i in route.currentIndex until route.waypoints.size) {
+                if (drawnDist >= maxRenderDist) break
+                val nextWp = route.waypoints[i]
+                val targetPt = nextWp.clone().add(0.0, 0.45, 0.0)
+                val segDx = targetPt.x - prevPt.x
+                val segDy = targetPt.y - prevPt.y
+                val segDz = targetPt.z - prevPt.z
+                val segLen = sqrt(segDx * segDx + segDy * segDy + segDz * segDz)
+                if (segLen < 0.25) {
+                    prevPt = targetPt
+                    continue
                 }
+                var d = if (i == route.currentIndex) 1.3 + phase else 0.4
+                while (d <= segLen && drawnDist < maxRenderDist) {
+                    val t = (d / segLen).coerceIn(0.0, 1.0)
+                    val px = prevPt.x + segDx * t
+                    val py = prevPt.y + segDy * t
+                    val pz = prevPt.z + segDz * t
+                    val dust = if ((stepIdx + (tickCount / 4)) % 5 == 0) pathDustGold else pathDustCyan
+                    player.spawnParticle(Particle.DUST, px, py, pz, 1, 0.0, 0.0, 0.0, 0.0, dust)
+                    d += 1.15
+                    drawnDist += 1.15
+                    stepIdx++
+                }
+                // Highlight actual road turn corners with a subtle green marker
+                if (i < route.waypoints.size - 1 && drawnDist < maxRenderDist) {
+                    player.spawnParticle(Particle.DUST, targetPt.x, targetPt.y + 0.35, targetPt.z, 1, 0.04, 0.1, 0.04, 0.0, turnDustGreen)
+                }
+                prevPt = targetPt
+            }
+
+            // 4. Destination vertical beacon beam when within 65m
+            if (horizDist <= 65.0) {
+                for (h in 0..8) {
+                    player.spawnParticle(Particle.DUST, dest.x + 0.5, dest.y + 0.6 + h * 0.9, dest.z + 0.5, 1, 0.0, 0.0, 0.0, 0.0, turnDustGreen)
+                }
+            }
+
+            // 5. Turn-by-Turn ActionBar HUD (never overwrites Dialog or Steal HUD!)
+            if (tickCount % 10 == 0 &&
+                DialogManager.get(uuid) == null &&
+                !StealManager.isStealing(uuid)
+            ) {
+                val guide = SmartGpsRouter.computeTurnGuidance(pLoc, route.waypoints, route.currentIndex, dest)
+                val bar = Component.text("GPS ", BLUE, TextDecoration.BOLD)
+                    .append(Component.text("${route.label} ", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+                    .append(Component.text("│ ", NamedTextColor.DARK_GRAY))
+                    .append(Component.text("${guide.arrow} ${guide.instruction} ", GREEN, TextDecoration.BOLD))
+                    .append(Component.text("(${guide.remainingTotal}m)", ACCENT).decoration(TextDecoration.BOLD, false))
+                player.sendActionBar(bar)
             }
         }
     }

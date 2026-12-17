@@ -1,9 +1,9 @@
 name: NorthCityDialog
-version: 4.7.0
+version: 4.8.0
 main: com.northcity.dialog.NorthCityDialogPlugin
 api-version: '1.21'
 author: NorthCity
-description: North City Schedule 1 Suite — Walking Region Meetups, Guided Admin Setup Center, Smartphone & Apps, Map GPS, Products & Mix Recipes, Orders & 4 Day Periods, Stashes & Suppliers, Dealers, Shops, Farming, Properties, WorldGuard & PAPI
+description: North City Schedule 1 Suite — Smart Road-Aware GPS, Fixed FancyNpcs Engine, Full OP/Admin Permissions, Vertical Smartphone UI & Complete Schedule 1 Gameplay
 libraries:
   - org.xerial:sqlite-jdbc:3.47.1.0
   - com.mysql:mysql-connector-j:9.1.0
@@ -17,37 +17,71 @@ softdepend:
   - floodgate
 commands:
   ncdialog:
-    description: Manage North City systems, setup wizard, phone, map, stashes, meetups, suppliers, dealers, shops, quests, farming, NPCs, police, and HUD
+    description: Manage North City systems, setup wizard, phone, GPS, stashes, meetups, suppliers, dealers, shops, quests, farming, NPCs, police, and HUD
     usage: /ncdialog <setup|invlock|test|start|say|sale|rank|atm|bank|cinematic|reset|intro|db|customer|phone|map|stash|meetup|supplier|dealer|shop|eco|catalog|item|plant|quest|farm|machine|job|prop|node|npc|trust|time|police|moneyfx|close|list|reload|status>
     aliases:
       - northcitydialog
       - ncd
-    permission: northcity.dialog.admin
   ncadmin:
-    description: Open the integrated step-by-step North City Admin Setup Center GUI
-    usage: /ncadmin [diag]
+    description: Open the integrated step-by-step North City Admin Setup & Live Settings Center
+    usage: /ncadmin [diag|settings]
     aliases:
       - ncsetup
       - northcitysetup
-    permission: northcity.dialog.admin
   phone:
-    description: Open your North City Smartphone (Bind to P with a client keybind mod, or right-click Smartphone)
+    description: Open your North City Smartphone (Right-click Slot 9 Smartphone)
     usage: /phone [give]
     aliases:
       - ncphone
       - mobile
     permission: northcity.phone.use
   map:
-    description: Open the North City GPS Map App (Bind to M with a client keybind mod, or /map item for handheld GPS map)
-    usage: /map [aerial|list|item|clear]
+    description: Open Aerial Map or launch Smart Road-Aware GPS (/gps <place|x z|list|stop>)
+    usage: /map [aerial|list|item|clear|stop|<place>|<x> <z>]
     aliases:
       - ncmap
       - gps
     permission: northcity.phone.use
 permissions:
+  northcity.admin.*:
+    description: Full administrative control over all North City systems (OP has this automatically)
+    default: op
+    children:
+      northcity.dialog.admin: true
+      northcity.admin.setup: true
+      northcity.admin.npc: true
+      northcity.admin.economy: true
+      northcity.admin.world: true
+      northcity.admin.config: true
+      northcity.admin.bypass: true
   northcity.dialog.admin:
-    description: Allows managing North City systems and admin commands
+    description: Master North City admin permission (OP has this automatically)
+    default: op
+    children:
+      northcity.admin.setup: true
+      northcity.admin.npc: true
+      northcity.admin.economy: true
+      northcity.admin.world: true
+      northcity.admin.config: true
+      northcity.admin.bypass: true
+  northcity.admin.setup:
+    description: Access /ncadmin setup wizard and diagnostics
+    default: op
+  northcity.admin.npc:
+    description: Manage FancyNpcs, shops, dealers, customers, cops, and street waypoints
+    default: op
+  northcity.admin.economy:
+    description: Manage player cash, bank, ATMs, ranks, supplier debt, and resets
+    default: op
+  northcity.admin.world:
+    description: Manage properties, dead-drop stashes, payment stashes, and meetup spots
+    default: op
+  northcity.admin.config:
+    description: Edit live game rules and reload plugin configuration
+    default: op
+  northcity.admin.bypass:
+    description: Bypass inventory lock, protected stations, stashes, and property edit locks
     default: op
   northcity.phone.use:
-    description: Allows players to open the North City Smartphone and GPS Map
+    description: Allows players to open the North City Smartphone and Smart GPS Map
     default: true

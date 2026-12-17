@@ -44,6 +44,7 @@ object InventoryLockManager : Listener {
     const val CMD_LOCKED_SLOT = 3218
 
     private val unlockedExtraSlots = ConcurrentHashMap<UUID, Int>()
+    private val manualBypassAdmins = ConcurrentHashMap.newKeySet<UUID>()
     private val fullNoticeCooldownMs = ConcurrentHashMap<UUID, Long>()
 
     private lateinit var plugin: Plugin
@@ -96,12 +97,21 @@ object InventoryLockManager : Listener {
         save()
     }
 
+    fun toggleAdminBypass(player: Player): Boolean {
+        val uid = player.uniqueId
+        val nowOn = if (manualBypassAdmins.remove(uid)) false else {
+            manualBypassAdmins.add(uid)
+            true
+        }
+        if (!PhoneInventoryHider.isHidden(uid)) enforce(player)
+        return nowOn
+    }
+
     fun shouldEnforceLock(player: Player): Boolean {
         if (!DialogConfig.economy.lockMainInventory) return false
-        if (DialogConfig.economy.adminBypassInventoryLock &&
-            player.gameMode == GameMode.CREATIVE &&
-            player.hasPermission("northcity.dialog.admin")
-        ) {
+        val isAdmin = com.northcity.dialog.util.AdminPermissions.isAdmin(player, com.northcity.dialog.util.AdminPermissions.BYPASS)
+        if (isAdmin && player.uniqueId in manualBypassAdmins) return false
+        if (DialogConfig.economy.adminBypassInventoryLock && player.gameMode == GameMode.CREATIVE && isAdmin) {
             return false
         }
         return true

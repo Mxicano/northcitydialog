@@ -1189,11 +1189,32 @@ class MapShortcutCommand : CommandExecutor {
             player.sendMessage(Component.text("[Map] You cannot open the map right now.", NamedTextColor.RED))
             return true
         }
-        when (args.firstOrNull()?.lowercase()) {
+        val first = args.firstOrNull()?.lowercase()
+        when (first) {
+            null, "aerial" -> AerialMapManager.enterAerialMap(player)
             "item" -> MapAppManager.giveLiveGpsMapItem(player)
             "list", "gui" -> MapAppManager.openMapGui(player, 0)
-            "clear", "stop" -> AerialMapManager.clearRoute(player)
-            else -> AerialMapManager.enterAerialMap(player)
+            "clear", "stop", "off" -> AerialMapManager.clearRoute(player)
+            else -> {
+                // Support `/gps <x> <z>` OR `/gps <place_name>` (e.g. `/gps hardware`, `/gps benji`, `/gps hospital`)
+                val xCoord = args.getOrNull(0)?.toDoubleOrNull()
+                val zCoord = args.getOrNull(1)?.toDoubleOrNull()
+                if (xCoord != null && zCoord != null) {
+                    val yCoord = player.world.getHighestBlockYAt(xCoord.toInt(), zCoord.toInt()) + 1.0
+                    AerialMapManager.startNavigationTo(player, org.bukkit.Location(player.world, xCoord, yCoord, zCoord))
+                    return true
+                }
+                val query = args.joinToString(" ").trim()
+                val match = MapAppManager.collectWorldMarkers(player.world.name).firstOrNull {
+                    it.label.contains(query, ignoreCase = true) || it.id.contains(query, ignoreCase = true)
+                }
+                if (match != null) {
+                    val w = Bukkit.getWorld(match.worldName) ?: player.world
+                    AerialMapManager.startNavigationTo(player, org.bukkit.Location(w, match.x, match.y, match.z), match.label)
+                } else {
+                    player.sendMessage(Component.text("[GPS] Place '$query' not found. Use /map list to pick a destination, or /gps <x> <z>.", NamedTextColor.RED))
+                }
+            }
         }
         return true
     }

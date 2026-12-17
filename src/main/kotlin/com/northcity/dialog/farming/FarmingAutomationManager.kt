@@ -127,7 +127,7 @@ object FarmingAutomationManager : Listener {
 
         if (DialogConfig.farming.onlyInProperties &&
             !player.world.name.equals(DialogConfig.properties.worldName, ignoreCase = true) &&
-            !(player.hasPermission("northcity.dialog.admin") && player.isSneaking)
+            !(com.northcity.dialog.util.AdminPermissions.isAdmin(player, com.northcity.dialog.util.AdminPermissions.BYPASS) && player.isSneaking)
         ) {
             event.isCancelled = true
             player.sendMessage(Component.text("[Farming] Place farming automation units inside your property!", TextColor.color(0xFF5E5E)))

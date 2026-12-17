@@ -750,7 +750,7 @@ object PropertyManager : Listener {
         val block = event.block
         if (!block.world.name.equals(DialogConfig.properties.worldName, ignoreCase = true)) return
         val player = event.player
-        if (player.hasPermission("northcity.dialog.admin") && player.isSneaking) return
+        if (com.northcity.dialog.util.AdminPermissions.isAdmin(player, com.northcity.dialog.util.AdminPermissions.BYPASS) && player.isSneaking) return
 
         if (!canModifyInteriorBlock(player, block)) {
             event.isCancelled = true
@@ -763,7 +763,7 @@ object PropertyManager : Listener {
         val block = event.blockPlaced
         if (!block.world.name.equals(DialogConfig.properties.worldName, ignoreCase = true)) return
         val player = event.player
-        if (player.hasPermission("northcity.dialog.admin") && player.isSneaking) return
+        if (com.northcity.dialog.util.AdminPermissions.isAdmin(player, com.northcity.dialog.util.AdminPermissions.BYPASS) && player.isSneaking) return
 
         if (!canModifyInteriorBlock(player, block)) {
             event.isCancelled = true

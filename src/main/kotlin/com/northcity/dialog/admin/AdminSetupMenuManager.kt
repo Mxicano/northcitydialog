@@ -55,7 +55,8 @@ enum class AdminScreen {
     CUSTOMERS,
     LIFE_NPCS,
     INFRA,
-    DIAGNOSTICS
+    DIAGNOSTICS,
+    SETTINGS
 }
 
 class AdminSetupHolder(
@@ -775,6 +776,30 @@ object AdminSetupMenuManager : Listener {
             action == "open:LIFE_NPCS" -> openLifeNpcsScreen(player)
             action == "open:INFRA" -> openInfraScreen(player)
             action == "open:DIAGNOSTICS" -> openDiagnosticsScreen(player)
+            action == "open:SETTINGS" -> openSettingsScreen(player)
+            action.startsWith("cfg_toggle:") -> {
+                val keyPath = action.removePrefix("cfg_toggle:")
+                val cfgFile = java.io.File(plugin.dataFolder, "config.yml")
+                val yml = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(cfgFile)
+                val cur = yml.getBoolean(keyPath, true)
+                yml.set(keyPath, !cur)
+                runCatching { yml.save(cfgFile) }
+                com.northcity.dialog.config.DialogConfig.load(plugin)
+                for (p in Bukkit.getOnlinePlayers()) com.northcity.dialog.gameplay.InventoryLockManager.enforce(p)
+                playClick(player, if (!cur) 1.4f else 0.9f)
+                player.sendMessage(Component.text("[Settings] Set '$keyPath' = ${!cur}!", GREEN))
+                openSettingsScreen(player)
+            }
+            action == "cfg:reload_all" -> {
+                com.northcity.dialog.config.DialogConfig.load(plugin)
+                com.northcity.dialog.shop.ShopManager.reload(plugin)
+                com.northcity.dialog.sales.DealerManager.reload(plugin)
+                com.northcity.dialog.npc.NpcLifeManager.reload(plugin)
+                com.northcity.dialog.dialogue.DialogueRegistry.loadAll(plugin)
+                playClick(player, 1.45f)
+                player.sendMessage(Component.text("[NorthCity] Reloaded config, shops, dealers, NPCs & dialogues!", GREEN))
+                openSettingsScreen(player)
+            }
 
             action == "toggle:node_debug" -> {
                 toggleNodeDebugParticles(player)
@@ -1013,6 +1038,50 @@ object AdminSetupMenuManager : Listener {
         clickDebounceMs.remove(uid)
     }
 
+    fun openSettingsScreen(player: Player) {
+        val holder = AdminSetupHolder(AdminScreen.SETTINGS)
+        val inv = Bukkit.createInventory(holder, 54, Component.text("Live Game Settings (OP / Admin)", PURPLE))
+        holder.inv = inv
+        fillBorder(inv)
+
+        val eco = com.northcity.dialog.config.DialogConfig.economy
+        val pol = com.northcity.dialog.config.DialogConfig.police
+        val stl = com.northcity.dialog.config.DialogConfig.steal
+
+        inv.setItem(4, card(Material.COMPARATOR, "Live Server Settings", "Saves Straight to config.yml", PURPLE, "Click any toggle below to change server gameplay rules immediately without restarting!"))
+
+        val toggles = listOf(
+            Triple(19, "economy.lock-main-inventory", "Lock Main Inventory (Hotbar Only)" to eco.lockMainInventory),
+            Triple(20, "economy.hide-inventory-in-phone", "Hide Inventory In Phone" to eco.hideInventoryInPhone),
+            Triple(21, "economy.enforce-item-ranks", "Enforce Item Rank Requirements" to eco.enforceItemRanks),
+            Triple(22, "economy.supplier-require-zero-debt", "Suppliers Require $0 Debt" to eco.supplierRequireZeroDebt),
+            Triple(23, "police.enabled", "Police Wanted System" to pol.enabled),
+            Triple(24, "steal.enabled", "Pickpocketing (Steal) System" to stl.enabled),
+            Triple(25, "economy.auto-trigger-intro-on-join", "Auto-Trigger New Player Intro" to eco.autoTriggerIntroOnJoin)
+        )
+        for ((slot, cfgPath, pair) in toggles) {
+            val (label, on) = pair
+            inv.setItem(
+                slot,
+                card(
+                    if (on) Material.LIME_CONCRETE else Material.RED_CONCRETE,
+                    label,
+                    if (on) "STATUS: ON" else "STATUS: OFF",
+                    if (on) GREEN else RED,
+                    "Config key: $cfgPath",
+                    "Click to Toggle"
+                )
+            )
+            holder.slotActionMap[slot] = "cfg_toggle:$cfgPath"
+        }
+
+        inv.setItem(31, card(Material.RECOVERY_COMPASS, "Reload All Configs & YAML Files", "Hot Reload", ACCENT, "Reloads config.yml, shops.yml, dealers.yml, npcs/*.yml and dialogues/*.yml immediately."))
+        holder.slotActionMap[31] = "cfg:reload_all"
+
+        addNavFooter(inv, holder)
+        player.openInventory(inv)
+    }
+
     private fun innerGridSlots(): List<Int> =
         (1..4).flatMap { r -> (1..7).map { c -> r * 9 + c } }
 
@@ -1058,14 +1127,18 @@ object AdminSetupMenuManager : Listener {
 
 class AdminSetupCommand : CommandExecutor {
     override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
+        if (!com.northcity.dialog.util.AdminPermissions.isAdmin(sender, com.northcity.dialog.util.AdminPermissions.SETUP)) {
+            sender.sendMessage(Component.text("You need OP or northcity.admin.setup permission.", NamedTextColor.RED))
+            return true
+        }
         val player = sender as? Player ?: run {
             sender.sendMessage("This command can only be used in-game.")
             return true
         }
-        if (args.firstOrNull().equals("diag", ignoreCase = true)) {
-            AdminSetupMenuManager.openDiagnosticsScreen(player)
-        } else {
-            AdminSetupMenuManager.openDashboard(player)
+        when (args.firstOrNull()?.lowercase()) {
+            "diag", "diagnostics" -> AdminSetupMenuManager.openDiagnosticsScreen(player)
+            "settings", "config" -> AdminSetupMenuManager.openSettingsScreen(player)
+            else -> AdminSetupMenuManager.openDashboard(player)
         }
         return true
     }

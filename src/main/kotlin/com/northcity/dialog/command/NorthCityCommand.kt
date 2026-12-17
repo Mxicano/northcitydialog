@@ -66,7 +66,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
     private val accent = TextColor.color(0xFCC860)
 
     override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
-        if (!sender.hasPermission("northcity.dialog.admin") && !sender.isOp) {
+        if (!com.northcity.dialog.util.AdminPermissions.isAdmin(sender)) {
             sender.sendMessage(Component.text("You don't have permission to use /ncdialog.", NamedTextColor.RED))
             return true
         }
@@ -292,7 +292,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     " | Cash: $c | Bank: $b | Police: $phase"
                 } else ""
                 sender.sendMessage(
-                    Component.text("[NorthCityDialog v4.7.0] ", accent)
+                    Component.text("[NorthCityDialog v4.8.0] ", accent)
                         .append(Component.text("Day $day | NPCs: ${NpcLifeManager.count()} | Nodes: ${WaypointGraph.count()} | Vault: ${MoneyHook.isVaultConnected()}$extra", NamedTextColor.GRAY))
                 )
             }
@@ -650,6 +650,12 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 }
                 InventoryLockManager.setUnlockedExtraSlots(target, count)
                 sender.sendMessage(Component.text("[Inventory Lock] Set ${target.name}'s unlocked backpack slots to $count/27!", NamedTextColor.GREEN))
+            }
+            "bypass" -> {
+                val target = if (args.size >= 3) Bukkit.getPlayerExact(args[2]) else (sender as? Player)
+                if (target == null) { sender.sendMessage(Component.text("Specify an online player.", NamedTextColor.RED)); return }
+                val on = InventoryLockManager.toggleAdminBypass(target)
+                sender.sendMessage(Component.text("[Inventory Lock] Admin unlock bypass for ${target.name}: ${if (on) "ON (All 36 slots unlocked)" else "OFF (Normal lock active)"}.", NamedTextColor.GREEN))
             }
             "refresh" -> {
                 val target = if (args.size >= 3) Bukkit.getPlayerExact(args[2]) else (sender as? Player)
@@ -1875,7 +1881,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 "reset", "wipe" -> Bukkit.getOnlinePlayers().map { it.name }.filter { it.startsWith(args[1], true) }.toMutableList()
                 "intro" -> listOf("start", "done", "reset", "status").filter { it.startsWith(args[1], true) }.toMutableList()
                 "db", "database" -> listOf("status", "migrate").filter { it.startsWith(args[1], true) }.toMutableList()
-                "invlock", "backpack" -> listOf("status", "slots", "refresh").filter { it.startsWith(args[1], true) }.toMutableList()
+                "invlock", "backpack" -> listOf("status", "slots", "bypass", "refresh").filter { it.startsWith(args[1], true) }.toMutableList()
                 "sale", "sales" -> listOf("open", "spawnfancy", "link", "unlink", "links").filter { it.startsWith(args[1], true) }.toMutableList()
                 "customer", "customers" -> listOf("region", "walktest", "interact", "spawnfancy", "link", "unlink", "links", "spawn", "unlock", "remove", "list").filter { it.startsWith(args[1], true) }.toMutableList()
                 "phone" -> listOf("open", "give", "testorder").filter { it.startsWith(args[1], true) }.toMutableList()

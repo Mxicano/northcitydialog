@@ -38,7 +38,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 class MapMenuHolder(
-    val page: Int = 0
+    val page: Int = 0,
+    val slotPoiMap: MutableMap<Int, MapPoi> = mutableMapOf()
 ) : InventoryHolder {
     lateinit var inv: Inventory
     override fun getInventory(): Inventory = inv
@@ -221,11 +222,14 @@ object MapAppManager : Listener {
                         title = poi.label,
                         subtitleText = "$catLabel • ${dist}m $dir",
                         subtitleColor = col,
-                        description = "Coordinates: X:${poi.x.toInt()}, Y:${poi.y.toInt()}, Z:${poi.z.toInt()}. Head $dir (${dist} blocks away)."
+                        description = "Coordinates: X:${poi.x.toInt()}, Y:${poi.y.toInt()}, Z:${poi.z.toInt()}. Head $dir (${dist} blocks away).",
+                        footer = "Click to Start Smart Road GPS!"
                     )
                 }
             }
-            inv.setItem(PhoneUiHelper.GRID_15_SLOTS[idx], pin)
+            val slotIdx = PhoneUiHelper.GRID_15_SLOTS[idx]
+            inv.setItem(slotIdx, pin)
+            holder.slotPoiMap[slotIdx] = poi
         }
 
         inv.setItem(PhoneUiHelper.slot(5, 2), PhoneUiHelper.backButton("Phone Home"))
@@ -332,6 +336,13 @@ object MapAppManager : Listener {
             PhoneUiHelper.slot(5, 3) -> if (holder.page > 0) openMapGui(player, holder.page - 1)
             PhoneUiHelper.slot(5, 5) -> openMapGui(player, holder.page + 1)
             PhoneUiHelper.slot(5, 6) -> player.closeInventory()
+            else -> {
+                val poi = holder.slotPoiMap[event.slot] ?: return
+                val w = Bukkit.getWorld(poi.worldName) ?: return
+                player.closeInventory()
+                PhoneInventoryHider.restoreNow(player)
+                AerialMapManager.startNavigationTo(player, Location(w, poi.x, poi.y, poi.z), poi.label)
+            }
         }
     }
 

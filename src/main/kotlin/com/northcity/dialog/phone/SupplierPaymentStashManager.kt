@@ -522,7 +522,7 @@ object SupplierPaymentStashManager : Listener {
     fun onPlacePayStash(event: BlockPlaceEvent) {
         val supId = getPlacerSupplierId(event.itemInHand) ?: return
         val player = event.player
-        if (!player.hasPermission("northcity.dialog.admin")) {
+        if (!com.northcity.dialog.util.AdminPermissions.isAdmin(player, com.northcity.dialog.util.AdminPermissions.WORLD)) {
             event.isCancelled = true
             player.sendMessage(Component.text("[Pay Stash] Only Admins can mount Supplier Payment Stashes!", RED))
             return
@@ -559,7 +559,7 @@ object SupplierPaymentStashManager : Listener {
         val ps = payStashes.values.firstOrNull {
             it.worldName.equals(b.world.name, ignoreCase = true) && it.x == b.x && it.y == b.y && it.z == b.z
         } ?: return
-        if (!event.player.hasPermission("northcity.dialog.admin")) {
+        if (!event.com.northcity.dialog.util.AdminPermissions.isAdmin(player, com.northcity.dialog.util.AdminPermissions.WORLD)) {
             event.isCancelled = true
             event.player.sendMessage(Component.text("[Pay Stash] Supplier Payment Stashes cannot be broken!", RED))
             return
@@ -578,7 +578,7 @@ object SupplierPaymentStashManager : Listener {
         } ?: return
 
         if (event.action == Action.LEFT_CLICK_BLOCK) {
-            if (event.player.hasPermission("northcity.dialog.admin") && event.player.isSneaking) {
+            if (event.com.northcity.dialog.util.AdminPermissions.isAdmin(player, com.northcity.dialog.util.AdminPermissions.WORLD) && event.player.isSneaking) {
                 event.isCancelled = true
                 removePayStash(ps.id)
                 event.player.sendMessage(Component.text("[Pay Stash] Removed '${ps.id}'.", NamedTextColor.YELLOW))

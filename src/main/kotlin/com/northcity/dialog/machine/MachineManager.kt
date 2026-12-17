@@ -178,7 +178,7 @@ object MachineManager : Listener {
 
         if (DialogConfig.machines.onlyInProperties &&
             !player.world.name.equals(DialogConfig.properties.worldName, ignoreCase = true) &&
-            !(player.hasPermission("northcity.dialog.admin") && player.isSneaking)
+            !(com.northcity.dialog.util.AdminPermissions.isAdmin(player, com.northcity.dialog.util.AdminPermissions.BYPASS) && player.isSneaking)
         ) {
             event.isCancelled = true
             player.sendMessage(Component.text("[Machines] Place machines inside your owned Property!", TextColor.color(0xFF5E5E)))

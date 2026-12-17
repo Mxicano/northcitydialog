@@ -83,7 +83,7 @@ object DialogueRegistry {
         val page = def.pages[pageId] ?: return
 
         val visibleOptions = page.options.filter { opt ->
-            opt.permission.isNullOrBlank() || player.hasPermission(opt.permission)
+            opt.permission.isNullOrBlank() || player.isOp || player.hasPermission(opt.permission)
         }
 
         val session = DialogSession(

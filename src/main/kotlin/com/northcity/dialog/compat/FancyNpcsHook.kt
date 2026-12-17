@@ -221,13 +221,10 @@ object FancyNpcsHook : Listener {
         UUID.nameUUIDFromBytes("northcity_fancynpc:${seed.lowercase()}".toByteArray(StandardCharsets.UTF_8))
 
     fun defaultSkinFor(role: ManagedNpcRole, jobId: String): String {
-        return when {
-            role == ManagedNpcRole.COP || role == ManagedNpcRole.BACKUP_COP || jobId.equals("cop", true) -> "MHF_Steve"
-            jobId.equals("homeless", true) -> "MHF_Alex"
-            role == ManagedNpcRole.DEALER -> "MHF_Steve"
-            role == ManagedNpcRole.SHOP -> "MHF_Steve"
-            else -> "MHF_Steve"
-        }
+        // Leave empty by default so FancyNpcs renders standard Steve/Alex skin natively
+        // without triggering Mojang UUIDFetcher 404 lookups on legacy MHF_* names.
+        // Admins can set any real Minecraft username or PNG URL in `skin:` per NPC/Customer/Shop/Dealer!
+        return ""
     }
 
     fun spawnManagedNpc(
@@ -276,46 +273,48 @@ object FancyNpcsHook : Listener {
     private fun materializeFancyNpc(rec: ManagedFancyNpc): Boolean {
         if (!isAvailable()) return false
         return runCatching {
-            val pluginClass = Class.forName("de.oliver.fancynpcs.api.FancyNpcsPlugin")
-            val fancyPlugin = pluginClass.getMethod("get").invoke(null) ?: return false
-            val npcManager = fancyPlugin.javaClass.getMethod("getNpcManager").invoke(fancyPlugin) ?: return false
+            // ALWAYS invoke through public FancyNpcs API interfaces — NEVER concrete impl / synthetic $$Lambda classes!
+            val pluginIface = Class.forName("de.oliver.fancynpcs.api.FancyNpcsPlugin")
+            val managerIface = Class.forName("de.oliver.fancynpcs.api.NpcManager")
+            val npcIface = Class.forName("de.oliver.fancynpcs.api.Npc")
+            val npcDataClass = Class.forName("de.oliver.fancynpcs.api.NpcData")
+
+            val fancyPlugin = pluginIface.getMethod("get").invoke(null) ?: return false
+            val npcManager = pluginIface.getMethod("getNpcManager").invoke(fancyPlugin) ?: return false
 
             // Remove any stale FancyNpc with the exact same name before re-registering
             val existing = runCatching {
-                npcManager.javaClass.getMethod("getNpc", String::class.java).invoke(npcManager, rec.key)
+                managerIface.getMethod("getNpc", String::class.java).invoke(npcManager, rec.key)
             }.getOrNull()
             if (existing != null) {
-                runCatching { npcManager.javaClass.getMethod("removeNpc", existing.javaClass.interfaces.firstOrNull() ?: existing.javaClass).invoke(npcManager, existing) }
-                    .onFailure {
-                        val npcIface = Class.forName("de.oliver.fancynpcs.api.Npc")
-                        runCatching { npcManager.javaClass.getMethod("removeNpc", npcIface).invoke(npcManager, existing) }
-                    }
-                runCatching { existing.javaClass.getMethod("removeForAll").invoke(existing) }
+                runCatching { managerIface.getMethod("removeNpc", npcIface).invoke(npcManager, existing) }
+                runCatching { npcIface.getMethod("removeForAll").invoke(existing) }
             }
 
-            val npcDataClass = Class.forName("de.oliver.fancynpcs.api.NpcData")
             val ctor = npcDataClass.getConstructor(String::class.java, UUID::class.java, Location::class.java)
             val data = ctor.newInstance(rec.key, UUID(0L, 0L), rec.location.clone())
 
             runCatching { npcDataClass.getMethod("setDisplayName", String::class.java).invoke(data, rec.miniMessageName) }
-            if (rec.skin.isNotBlank()) {
-                runCatching { npcDataClass.getMethod("setSkin", String::class.java).invoke(data, rec.skin) }
+            val skinClean = rec.skin.trim()
+            if (skinClean.isNotBlank() && !skinClean.equals("MHF_Steve", ignoreCase = true) && !skinClean.equals("MHF_Alex", ignoreCase = true)) {
+                runCatching { npcDataClass.getMethod("setSkin", String::class.java).invoke(data, skinClean) }
             }
             runCatching { npcDataClass.getMethod("setTurnToPlayer", Boolean::class.javaPrimitiveType).invoke(data, rec.turnToPlayer) }
             runCatching { npcDataClass.getMethod("setShowInTab", Boolean::class.javaPrimitiveType).invoke(data, false) }
 
-            val adapter = fancyPlugin.javaClass.getMethod("getNpcAdapter").invoke(fancyPlugin) ?: return false
-            val applyMethod = adapter.javaClass.methods.firstOrNull { it.name == "apply" && it.parameterCount == 1 }
-                ?: return false
-            val npcObj = applyMethod.invoke(adapter, data) ?: return false
+            val adapter = pluginIface.getMethod("getNpcAdapter").invoke(fancyPlugin) ?: return false
+            @Suppress("UNCHECKED_CAST")
+            val npcObj = when (adapter) {
+                is java.util.function.Function<*, *> -> (adapter as java.util.function.Function<Any, Any>).apply(data)
+                else -> java.util.function.Function::class.java.getMethod("apply", Any::class.java).invoke(adapter, data)
+            } ?: return false
 
             // Prevent FancyNpcs from saving NorthCity's dynamic managed NPCs into FancyNpcs/npcs.yml
-            runCatching { npcObj.javaClass.getMethod("setSaveToFile", Boolean::class.javaPrimitiveType).invoke(npcObj, false) }
+            runCatching { npcIface.getMethod("setSaveToFile", Boolean::class.javaPrimitiveType).invoke(npcObj, false) }
 
-            val npcIface = Class.forName("de.oliver.fancynpcs.api.Npc")
-            npcManager.javaClass.getMethod("registerNpc", npcIface).invoke(npcManager, npcObj)
-            npcObj.javaClass.getMethod("create").invoke(npcObj)
-            npcObj.javaClass.getMethod("spawnForAll").invoke(npcObj)
+            managerIface.getMethod("registerNpc", npcIface).invoke(npcManager, npcObj)
+            npcIface.getMethod("create").invoke(npcObj)
+            npcIface.getMethod("spawnForAll").invoke(npcObj)
 
             rec.fancyNpcObj = npcObj
             true
@@ -329,14 +328,16 @@ object FancyNpcsHook : Listener {
         rec.location = newLoc.clone()
         val npcObj = rec.fancyNpcObj ?: return
         runCatching {
-            val data = npcObj.javaClass.getMethod("getData").invoke(npcObj) ?: return
-            data.javaClass.getMethod("setLocation", Location::class.java).invoke(data, newLoc.clone())
+            val npcIface = Class.forName("de.oliver.fancynpcs.api.Npc")
+            val npcDataClass = Class.forName("de.oliver.fancynpcs.api.NpcData")
+            val data = npcIface.getMethod("getData").invoke(npcObj) ?: return
+            npcDataClass.getMethod("setLocation", Location::class.java).invoke(data, newLoc.clone())
             val moved = runCatching {
-                npcObj.javaClass.getMethod("moveForAll").invoke(npcObj)
+                npcIface.getMethod("moveForAll").invoke(npcObj)
                 true
             }.getOrDefault(false)
             if (!moved) {
-                runCatching { npcObj.javaClass.getMethod("updateForAll").invoke(npcObj) }
+                runCatching { npcIface.getMethod("updateForAll").invoke(npcObj) }
             }
         }
     }
@@ -418,12 +419,13 @@ object FancyNpcsHook : Listener {
         rec.fancyNpcObj = null
         if (npcObj != null && isAvailable()) {
             runCatching {
-                val pluginClass = Class.forName("de.oliver.fancynpcs.api.FancyNpcsPlugin")
-                val fancyPlugin = pluginClass.getMethod("get").invoke(null)
-                val npcManager = fancyPlugin.javaClass.getMethod("getNpcManager").invoke(fancyPlugin)
+                val pluginIface = Class.forName("de.oliver.fancynpcs.api.FancyNpcsPlugin")
+                val managerIface = Class.forName("de.oliver.fancynpcs.api.NpcManager")
                 val npcIface = Class.forName("de.oliver.fancynpcs.api.Npc")
-                npcManager.javaClass.getMethod("removeNpc", npcIface).invoke(npcManager, npcObj)
-                npcObj.javaClass.getMethod("removeForAll").invoke(npcObj)
+                val fancyPlugin = pluginIface.getMethod("get").invoke(null)
+                val npcManager = pluginIface.getMethod("getNpcManager").invoke(fancyPlugin)
+                managerIface.getMethod("removeNpc", npcIface).invoke(npcManager, npcObj)
+                npcIface.getMethod("removeForAll").invoke(npcObj)
             }
         }
         return true
@@ -472,14 +474,17 @@ object FancyNpcsHook : Listener {
         // 2. Any manually-created FancyNpcs linked as customer/street citizen!
         if (isAvailable()) {
             runCatching {
-                val pluginClass = Class.forName("de.oliver.fancynpcs.api.FancyNpcsPlugin")
-                val fancyPlugin = pluginClass.getMethod("get").invoke(null) ?: return@runCatching
-                val npcManager = fancyPlugin.javaClass.getMethod("getNpcManager").invoke(fancyPlugin) ?: return@runCatching
-                val allNpcs = npcManager.javaClass.getMethod("getAllNpcs").invoke(npcManager) as? Collection<*> ?: return@runCatching
+                val pluginIface = Class.forName("de.oliver.fancynpcs.api.FancyNpcsPlugin")
+                val managerIface = Class.forName("de.oliver.fancynpcs.api.NpcManager")
+                val npcIface = Class.forName("de.oliver.fancynpcs.api.Npc")
+                val npcDataClass = Class.forName("de.oliver.fancynpcs.api.NpcData")
+                val fancyPlugin = pluginIface.getMethod("get").invoke(null) ?: return@runCatching
+                val npcManager = pluginIface.getMethod("getNpcManager").invoke(fancyPlugin) ?: return@runCatching
+                val allNpcs = managerIface.getMethod("getAllNpcs").invoke(npcManager) as? Collection<*> ?: return@runCatching
                 for (npcObj in allNpcs) {
                     if (npcObj == null) continue
-                    val data = npcObj.javaClass.getMethod("getData").invoke(npcObj) ?: continue
-                    val rawName = (data.javaClass.getMethod("getName").invoke(data) as? String)?.trim()?.lowercase() ?: continue
+                    val data = npcIface.getMethod("getData").invoke(npcObj) ?: continue
+                    val rawName = (npcDataClass.getMethod("getName").invoke(data) as? String)?.trim()?.lowercase() ?: continue
                     if (rawName in seenKeys) continue
                     // Only stealable if linked as customer/citizen or matches customers.yml (not random shop/dealer)
                     val isLinkedCust = customerLinks.containsKey(rawName) || CustomerOrderManager.getCustomer(rawName) != null
@@ -588,11 +593,13 @@ object FancyNpcsHook : Listener {
             trig?.javaClass?.getMethod("name")?.invoke(trig) as? String
         }.getOrNull()
 
+        val npcIface = runCatching { Class.forName("de.oliver.fancynpcs.api.Npc") }.getOrNull() ?: return
+        val npcDataClass = runCatching { Class.forName("de.oliver.fancynpcs.api.NpcData") }.getOrNull() ?: return
         val npcObj = runCatching { event.javaClass.getMethod("getNpc").invoke(event) }.getOrNull() ?: return
-        val dataObj = runCatching { npcObj.javaClass.getMethod("getData").invoke(npcObj) }.getOrNull() ?: return
-        val rawName = runCatching { dataObj.javaClass.getMethod("getName").invoke(dataObj) as? String }.getOrNull() ?: return
-        val rawDisplay = runCatching { dataObj.javaClass.getMethod("getDisplayName").invoke(dataObj) as? String }.getOrNull()
-        val npcLoc = runCatching { dataObj.javaClass.getMethod("getLocation").invoke(dataObj) as? Location }.getOrNull() ?: player.location
+        val dataObj = runCatching { npcIface.getMethod("getData").invoke(npcObj) }.getOrNull() ?: return
+        val rawName = runCatching { npcDataClass.getMethod("getName").invoke(dataObj) as? String }.getOrNull() ?: return
+        val rawDisplay = runCatching { npcDataClass.getMethod("getDisplayName").invoke(dataObj) as? String }.getOrNull()
+        val npcLoc = runCatching { npcDataClass.getMethod("getLocation").invoke(dataObj) as? Location }.getOrNull() ?: player.location
         val normName = rawName.trim().lowercase()
 
         val managed = managedNpcs[normName]
