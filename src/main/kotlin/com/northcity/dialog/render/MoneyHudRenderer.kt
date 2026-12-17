@@ -29,7 +29,12 @@ object MoneyHudRenderer {
 
     fun composeFor(player: Player): Component {
         val cfg = DialogConfig.moneyHud
-        if (!cfg.enabled || (!cfg.cashEnabled && !cfg.bankEnabled)) return ObjectiveHudRenderer.composeFor(player, inDialogue = com.northcity.dialog.session.DialogManager.get(player.uniqueId) != null)
+        val inDialogue = com.northcity.dialog.session.DialogManager.get(player.uniqueId) != null
+        if (!cfg.enabled || (!cfg.cashEnabled && !cfg.bankEnabled)) {
+            val b = Component.text().append(ObjectiveHudRenderer.composeFor(player, inDialogue = inDialogue))
+            if (!inDialogue) b.append(com.northcity.dialog.phone.AerialMapManager.composeGpsHudOverlay(player))
+            return b.build()
+        }
 
         val builder = Component.text()
         var currentX = cfg.offsetX
@@ -83,7 +88,10 @@ object MoneyHudRenderer {
             }
         }
 
-        builder.append(ObjectiveHudRenderer.composeFor(player, inDialogue = com.northcity.dialog.session.DialogManager.get(player.uniqueId) != null))
+        builder.append(ObjectiveHudRenderer.composeFor(player, inDialogue = inDialogue))
+        if (!inDialogue) {
+            builder.append(com.northcity.dialog.phone.AerialMapManager.composeGpsHudOverlay(player))
+        }
         return builder.build()
     }
 

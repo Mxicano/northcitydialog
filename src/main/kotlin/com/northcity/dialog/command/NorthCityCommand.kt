@@ -280,7 +280,7 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                     " | Cash: $c | Bank: $b | Police: $phase"
                 } else ""
                 sender.sendMessage(
-                    Component.text("[NorthCityDialog v5.1.0] ", accent)
+                    Component.text("[NorthCityDialog v5.2.0] ", accent)
                         .append(Component.text("Day $day | NPCs: ${NpcLifeManager.count()} | Nodes: ${WaypointGraph.count()} | Vault: ${MoneyHook.isVaultConnected()}$extra", NamedTextColor.GRAY))
                 )
             }
@@ -785,6 +785,12 @@ class NorthCityCommand(private val plugin: Plugin) : CommandExecutor, TabComplet
                 if (target == null) { sender.sendMessage(Component.text("Specify an online player.", NamedTextColor.RED)); return }
                 PhoneManager.givePhone(target)
                 sender.sendMessage(Component.text("[Phone] Gave North City Smartphone to ${target.name}.", NamedTextColor.GREEN))
+            }
+            "teststack" -> {
+                if (sender !is Player) { playerOnly(sender); return }
+                val cnt = args.getOrNull(2)?.toIntOrNull()?.coerceIn(1, 6) ?: 5
+                val created = CustomerOrderManager.forceTestOrderStack(sender, cnt)
+                sender.sendMessage(Component.text("[Phone Stack Test] Scheduled $created NPC Order(s) to preview the stacked HUD & overflow queue!", NamedTextColor.GREEN))
             }
             "testorder" -> {
                 val target = if (args.size >= 3) Bukkit.getPlayerExact(args[2]) else (sender as? Player)

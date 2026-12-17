@@ -145,7 +145,10 @@ data class PropertiesConfig(
 data class ObjectivesHudConfig(
     val enabled: Boolean = true,
     val offsetX: Int = -470,
-    val hideDuringDialogue: Boolean = false
+    val hideDuringDialogue: Boolean = false,
+    val showNpcOrders: Boolean = true,
+    val maxVisibleCards: Int = 4,
+    val autoGpsTopOrder: Boolean = true
 )
 
 data class FarmingConfig(
@@ -417,7 +420,10 @@ object DialogConfig {
         objectivesHud = ObjectivesHudConfig(
             enabled = yaml.getBoolean("objectives-hud.enabled", true),
             offsetX = yaml.getInt("objectives-hud.offset-x", -470),
-            hideDuringDialogue = yaml.getBoolean("objectives-hud.hide-during-dialogue", false)
+            hideDuringDialogue = yaml.getBoolean("objectives-hud.hide-during-dialogue", false),
+            showNpcOrders = yaml.getBoolean("objectives-hud.show-npc-orders", true),
+            maxVisibleCards = yaml.getInt("objectives-hud.max-visible-cards", 4).coerceIn(1, 4),
+            autoGpsTopOrder = yaml.getBoolean("objectives-hud.auto-gps-top-order", true)
         )
 
         farming = FarmingConfig(
@@ -512,7 +518,7 @@ object DialogConfig {
 
     private val DEFAULT_YAML = """
         # ============================================
-        # NorthCityDialog v5.1 Configuration (Paper 1.21.4)
+        # NorthCityDialog v5.2 Configuration (Paper 1.21.4)
         # Reload live in-game via: /ncdialog reload
         # ============================================
         hud:
@@ -525,6 +531,12 @@ object DialogConfig {
           enabled: true
           offset-x: -470
           hide-during-dialogue: false
+          # Stack active NPC Orders directly under the Main Quest (or at the top when no Main Quest is active)
+          show-npc-orders: true
+          # Max stacked HUD cards displayed simultaneously (extra orders stay queued & automatically shift up!)
+          max-visible-cards: 4
+          # Automatically lock Smart Road GPS onto NPC Order #1 when scheduled or promoted
+          auto-gps-top-order: true
 
         # Schedule 1 Growing System (Grow Pots, Soil First, Water Before/After, Harvest Cutter)
         farming:

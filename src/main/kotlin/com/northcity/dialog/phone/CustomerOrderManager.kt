@@ -364,6 +364,84 @@ object CustomerOrderManager : Listener {
     fun getActiveOrders(playerUuid: UUID): List<CustomerOrder> =
         orders.values.filter { it.playerUuid == playerUuid && (it.state == OrderState.PENDING_SCHEDULE || it.state == OrderState.SCHEDULED) }
 
+    fun getScheduledOrdersSorted(playerUuid: UUID): List<CustomerOrder> {
+        return orders.values
+            .filter { it.playerUuid == playerUuid && it.state == OrderState.SCHEDULED }
+            .sortedWith(
+                compareBy<CustomerOrder> { ord ->
+                    when (ord.walkPhase) {
+                        MeetupWalkPhase.ARRIVED -> 0
+                        MeetupWalkPhase.WALKING_TO_MEETUP -> 1
+                        else -> 2
+                    }
+                }
+                    .thenBy { it.scheduledPeriod?.order ?: 9 }
+                    .thenBy { if (it.targetMeetupTick >= 0L) it.targetMeetupTick else Long.MAX_VALUE }
+                    .thenBy { it.orderId }
+            )
+    }
+
+    fun formatOrderTimeRemaining(playerUuid: UUID, ord: CustomerOrder): Pair<String, Boolean> {
+        val period = ord.scheduledPeriod ?: return "--" to false
+        val curDay = PlayerTimeManager.getDay(playerUuid)
+        if (curDay > ord.createdDay) return "0s" to true
+        val curTick = PlayerTimeManager.getTickOfDay(playerUuid)
+        val expiryTick = (period.endTick + DialogConfig.phone.meetupGraceTicks).coerceAtMost(PlayerTimeManager.SLEEP_STOP_TICK)
+        val ticksLeft = (expiryTick - curTick).coerceAtLeast(0L)
+        val speed = DialogConfig.economy.personalTimeTicksPerSecond.coerceAtLeast(1.0)
+        val totalSecs = kotlin.math.ceil(ticksLeft / speed).toInt().coerceAtLeast(0)
+        val mins = totalSecs / 60
+        val secs = totalSecs % 60
+        val label = if (mins > 0) "${mins}m ${String.format("%02d", secs)}s" else "${secs}s"
+        return label to (totalSecs <= 60)
+    }
+
+    fun syncTopOrderGps(player: Player) {
+        if (!DialogConfig.objectivesHud.autoGpsTopOrder) return
+        val top = getScheduledOrdersSorted(player.uniqueId).firstOrNull()
+        val curRoute = AerialMapManager.getActiveRoute(player.uniqueId)
+        if (top == null) {
+            if (curRoute != null && curRoute.isAutoOrderGps) {
+                AerialMapManager.clearRoute(player, notify = false)
+            }
+            return
+        }
+        val dest = top.meetupLocation() ?: return
+        if (curRoute == null || (curRoute.isAutoOrderGps && !curRoute.orderId.equals(top.orderId, ignoreCase = true))) {
+            AerialMapManager.startNavigationTo(
+                player = player,
+                target = dest,
+                customLabel = "${top.customerName} (${top.meetupLabel})",
+                isAutoOrder = true,
+                orderId = top.orderId
+            )
+        }
+    }
+
+    fun forceTestOrderStack(player: Player, count: Int = 5): Int {
+        val customers = allCustomers().take(count.coerceIn(1, 6))
+        var created = 0
+        val prod = ProductCatalogManager.getListedProducts(player.uniqueId).firstOrNull()
+            ?: ProductCatalogManager.getProducts(player.uniqueId).first()
+        val curNorm = PlayerTimeManager.getTickOfDay(player.uniqueId)
+        val curPeriod = DayPeriod.current(curNorm)
+
+        for ((idx, cust) in customers.withIndex()) {
+            unlockCustomer(player.uniqueId, cust.id)
+            val ord = createOrderForCustomer(player, cust, prod)
+            val targetOffset = (idx + 1) * 350L
+            val targetTick = (curNorm + targetOffset).coerceAtMost(PlayerTimeManager.SLEEP_STOP_TICK - 100L)
+            val targetPeriod = DayPeriod.current(targetTick)
+            ord.targetMeetupTick = targetTick
+            if (scheduleOrderMeetup(player, ord.orderId, if (targetPeriod.order >= curPeriod.order) targetPeriod else curPeriod)) {
+                created++
+            }
+        }
+        syncTopOrderGps(player)
+        DialogManager.refreshPlayerNow(player)
+        return created
+    }
+
     fun isOrderNpc(entity: LivingEntity): Boolean = false
 
     fun spawnCustomerNpc(location: Location, customerId: String, customSkin: String? = null): SpawnedCustomerNpc? {
@@ -888,6 +966,8 @@ object CustomerOrderManager : Listener {
         ord.state = OrderState.COMPLETED
         saveOrders()
         PhoneNotificationManager.removeByRef(uuid, ord.orderId)
+        AerialMapManager.clearAutoOrderRouteIfMatches(player, ord.orderId)
+        syncTopOrderGps(player)
 
         val finalPay = ord.askingPrice
         if (MoneyHook.isVaultConnected()) {
@@ -928,7 +1008,7 @@ object CustomerOrderManager : Listener {
             val uuid = player.uniqueId
             val listed = ProductCatalogManager.getListedProducts(uuid)
             if (listed.isEmpty()) continue
-            if (getActiveOrders(uuid).size >= 4) continue
+            if (getActiveOrders(uuid).size >= 6) continue
 
             val unlocked = unlockedCustomersOf(uuid)
             if (unlocked.isEmpty()) continue
@@ -1109,6 +1189,9 @@ object CustomerOrderManager : Listener {
         despawnOrderNpc(ord)
         saveOrders()
         PhoneNotificationManager.removeByRef(player.uniqueId, ord.orderId)
+        AerialMapManager.clearAutoOrderRouteIfMatches(player, ord.orderId)
+        syncTopOrderGps(player)
+        DialogManager.refreshPlayerNow(player)
         playSound(player, "minecraft:ui.button.click", 0.85f)
         player.sendMessage(
             Component.text("[Phone] ", ACCENT, TextDecoration.BOLD)
@@ -1239,10 +1322,11 @@ object CustomerOrderManager : Listener {
         )
         playSound(player, "minecraft:entity.experience_orb.pickup", 1.35f)
 
-        // If already past departure tick, launch the real walk right away!
         if (curNorm >= departTick) {
             beginOrderWalk(player, ord)
         }
+        syncTopOrderGps(player)
+        DialogManager.refreshPlayerNow(player)
         return true
     }
 
@@ -1426,6 +1510,9 @@ object CustomerOrderManager : Listener {
                 finishOrderAndWalkBack(ord)
                 saveOrders()
                 PhoneNotificationManager.removeByRef(ord.playerUuid, ord.orderId)
+                AerialMapManager.clearAutoOrderRouteIfMatches(player, ord.orderId)
+                syncTopOrderGps(player)
+                DialogManager.refreshPlayerNow(player)
                 PhoneNotificationManager.pushNotification(
                     playerUuid = ord.playerUuid,
                     kind = NotificationKind.INFO,
@@ -1556,6 +1643,8 @@ object CustomerOrderManager : Listener {
         ord.walkPhase = MeetupWalkPhase.ARRIVED
         saveOrders()
         spawnMeetupWaitingHolo(player, ord, destLoc)
+        syncTopOrderGps(player)
+        DialogManager.refreshPlayerNow(player)
         if (!ord.notifiedArrival) {
             ord.notifiedArrival = true
             val cashStr = MoneyHook.formatCurrency(ord.askingPrice, DialogConfig.moneyHud.currencySymbol, false)

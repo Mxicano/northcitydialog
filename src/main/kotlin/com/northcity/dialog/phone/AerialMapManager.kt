@@ -81,7 +81,9 @@ data class ActiveGpsRoute(
     var waypoints: MutableList<Location> = mutableListOf(),
     var currentIndex: Int = 0,
     var lastRecalcMs: Long = 0L,
-    var usedRoadGraph: Boolean = false
+    var usedRoadGraph: Boolean = false,
+    val isAutoOrderGps: Boolean = false,
+    val orderId: String? = null
 )
 
 object AerialMapManager : Listener {
@@ -152,11 +154,21 @@ object AerialMapManager : Listener {
 
     fun isInAerialMap(uuid: UUID): Boolean = sessions.containsKey(uuid)
 
+    fun getActiveRoute(uuid: UUID): ActiveGpsRoute? = routes[uuid]
+
     fun clearRoute(player: Player, notify: Boolean = true) {
         val removed = routes.remove(player.uniqueId) ?: return
         removed.arrivalBeaconUuid?.let { Bukkit.getEntity(it)?.remove() }
         if (notify) {
             player.sendMessage(Component.text("[GPS] Cleared active waypoint route.", NamedTextColor.YELLOW))
+        }
+        DialogManager.refreshPlayerNow(player)
+    }
+
+    fun clearAutoOrderRouteIfMatches(player: Player, completedOrderId: String) {
+        val cur = routes[player.uniqueId] ?: return
+        if (cur.isAutoOrderGps && cur.orderId.equals(completedOrderId, ignoreCase = true)) {
+            clearRoute(player, notify = false)
         }
     }
 
@@ -381,11 +393,23 @@ object AerialMapManager : Listener {
         DialogManager.refreshPlayerNow(player)
     }
 
-    fun startNavigationTo(player: Player, target: Location, customLabel: String? = null) {
-        startGpsNavigation(player, target, customLabel)
+    fun startNavigationTo(
+        player: Player,
+        target: Location,
+        customLabel: String? = null,
+        isAutoOrder: Boolean = false,
+        orderId: String? = null
+    ) {
+        startGpsNavigation(player, target, customLabel, isAutoOrder, orderId)
     }
 
-    private fun startGpsNavigation(player: Player, target: Location, customLabel: String? = null) {
+    private fun startGpsNavigation(
+        player: Player,
+        target: Location,
+        customLabel: String? = null,
+        isAutoOrder: Boolean = false,
+        orderId: String? = null
+    ) {
         clearRoute(player, notify = false)
         val region = WorldGuardHook.primaryRegionName(target)
         val label = customLabel?.takeIf { it.isNotBlank() }
@@ -414,8 +438,11 @@ object AerialMapManager : Listener {
             waypoints = computed.points.toMutableList(),
             currentIndex = 0,
             lastRecalcMs = System.currentTimeMillis(),
-            usedRoadGraph = computed.usedRoadGraph
+            usedRoadGraph = computed.usedRoadGraph,
+            isAutoOrderGps = isAutoOrder,
+            orderId = orderId
         )
+        DialogManager.refreshPlayerNow(player)
 
         val dist = computed.totalDistance.roundToInt().coerceAtLeast(1)
         playSound(player, "luxtw:gps.pin", 1.0f)
@@ -662,6 +689,7 @@ object AerialMapManager : Listener {
                         Title.Times.times(Duration.ofMillis(200), Duration.ofMillis(2600), Duration.ofMillis(500))
                     )
                 )
+                DialogManager.refreshPlayerNow(player)
                 continue
             }
 
@@ -741,20 +769,52 @@ object AerialMapManager : Listener {
                 }
             }
 
-            // 5. Turn-by-Turn ActionBar HUD (never overwrites Dialog or Steal HUD!)
-            if (tickCount % 10 == 0 &&
+            // 5. Refresh Unified ActionBar HUD (Money + Stacked Quests/Orders + Centered GPS Banner together!)
+            if (tickCount % 6 == 0 &&
                 DialogManager.get(uuid) == null &&
                 !StealManager.isStealing(uuid)
             ) {
-                val guide = SmartGpsRouter.computeTurnGuidance(pLoc, route.waypoints, route.currentIndex, dest)
-                val bar = Component.text("GPS ", BLUE, TextDecoration.BOLD)
-                    .append(Component.text("${route.label} ", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
-                    .append(Component.text("│ ", NamedTextColor.DARK_GRAY))
-                    .append(Component.text("${guide.arrow} ${guide.instruction} ", GREEN, TextDecoration.BOLD))
-                    .append(Component.text("(${guide.remainingTotal}m)", ACCENT).decoration(TextDecoration.BOLD, false))
-                player.sendActionBar(bar)
+                DialogManager.refreshPlayerNow(player)
             }
         }
+    }
+
+    /**
+     * Composes a zero-net-width centered GPS Turn-by-Turn banner merged inside MoneyHudRenderer
+     * alongside Cash/Bank icons and the Stacked Quest/Order HUD — NEVER wiping them out!
+     */
+    fun composeGpsHudOverlay(player: Player): Component {
+        val uuid = player.uniqueId
+        if (sessions.containsKey(uuid)) return Component.empty()
+        val route = routes[uuid] ?: return Component.empty()
+        val pLoc = player.location
+        val dest = route.destination
+        if (pLoc.world != dest.world) return Component.empty()
+
+        val guide = SmartGpsRouter.computeTurnGuidance(pLoc, route.waypoints, route.currentIndex, dest)
+        val asciiArrow = when (guide.instruction) {
+            "Straight" -> "^"
+            "Bear Right" -> "^>"
+            "Turn Right" -> "->"
+            "Bear Left" -> "<^"
+            "Turn Left" -> "<-"
+            else -> "v"
+        }
+        val cleanLabel = route.label.take(18)
+        val rawStyled = "<#58C4F6><bold>GPS</bold></#58C4F6> <#FFFFFF>$cleanLabel</#FFFFFF> <#64748B>|</#64748B> <#5BFF82><bold>[$asciiArrow] ${guide.instruction}</bold></#5BFF82> <#FCC860>(${guide.remainingTotal}m)</#FCC860>"
+        val chars = com.northcity.dialog.render.FontMetrics.truncateStyled(
+            com.northcity.dialog.render.FontMetrics.parseStyled(rawStyled, NamedTextColor.WHITE),
+            maxWidthPx = 230
+        )
+        if (chars.isEmpty()) return Component.empty()
+        val width = com.northcity.dialog.render.FontMetrics.styledWidth(chars)
+        val offsetX = -(width / 2)
+        val comp = com.northcity.dialog.render.FontMetrics.toComponent(chars, Key.key("minecraft", "default"))
+        return Component.text()
+            .append(com.northcity.dialog.render.FontMetrics.space(offsetX))
+            .append(comp)
+            .append(com.northcity.dialog.render.FontMetrics.space(-(offsetX + width)))
+            .build()
     }
 
     private fun getPlayerIntProp(player: Player, methodName: String): Int? = runCatching {

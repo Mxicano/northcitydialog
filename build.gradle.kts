@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "com.northcity"
-version = "5.1.0"
+version = "5.2.0"
 
 repositories {
     mavenCentral()
@@ -24,7 +24,7 @@ kotlin {
 
 tasks.jar {
     archiveBaseName.set("NorthCityDialog")
-    archiveVersion.set("5.1.0")
+    archiveVersion.set("5.2.0")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
     from(
